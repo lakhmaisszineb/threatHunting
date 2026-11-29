@@ -27,12 +27,18 @@ dist/
 .env.*
 !.env.example
 
-# Data & reports (on ne pousse pas les gros fichiers)
+# Données et résultats (jamais poussés : PCAP, logs Zeek, rapports, MITRE)
 data/pcaps/
 data/zeek_logs/
 data/reports/
+data/mitre/
+data/jobs/
 *.pcap
 *.pcapng
+
+# Frontend (phase 4)
+node_modules/
+frontend/dist/
 
 # Jupyter
 .ipynb_checkpoints/
@@ -51,17 +57,12 @@ Thumbs.db
 tmp/
 temp/
 
-# Rapports générés par les tests
-data/reports/
-*.json
-!requirements.txt
-
 # Fichiers de test temporaires
 src/threat_hunting/run_*_test.py
 **/test_output/
 **/tmp_reports/
 
-# Tests et couverture de code
+# Tests et couverture
 .pytest_cache/
 .coverage
 htmlcov/

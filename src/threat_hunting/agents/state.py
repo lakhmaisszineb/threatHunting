@@ -2,17 +2,16 @@
 État partagé entre tous les agents (LangGraph).
 """
 
-from typing import TypedDict, List, Dict, Any, Optional, Annotated
 import operator
+from typing import Annotated, Any, Dict, List, Optional, TypedDict
 
 
 class InvestigationState(TypedDict):
-    """
-    État global de l'investigation.
-    Tous les agents lisent et écrivent dans cet état.
-    """
+    """État global de l'investigation. Tous les agents lisent et écrivent dedans."""
 
     # Données d'entrée
+    mode: str                       # "alert_triggered" | "proactive_hunting"
+    source: Optional[Dict[str, Any]]  # ex. {"type": "pcap", "file": "x.pcap"} ou {"type": "wazuh"}
     normalized_data: Dict[str, Any]
     alerts: List[Dict[str, Any]]
 
@@ -28,5 +27,3 @@ class InvestigationState(TypedDict):
 
     # Rapport final
     final_report: Optional[Dict[str, Any]]
-
-

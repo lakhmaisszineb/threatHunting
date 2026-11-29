@@ -34,9 +34,13 @@ def build_investigation_graph():
 def run_investigation(
     normalized_data: dict,
     alerts: list[dict],
+    mode: str = "proactive_hunting",
+    source: dict | None = None,
 ) -> dict:
-    """Exécute une investigation à partir de données normalisées et d'alertes."""
+    """Exécute une investigation (même workflow pour les modes A et B)."""
     initial_state = {
+        "mode": mode,
+        "source": source,
         "normalized_data": normalized_data,
         "alerts": alerts,
         "hypotheses": [],

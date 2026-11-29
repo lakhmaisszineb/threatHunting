@@ -29,7 +29,8 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "version": "0.2.0",
             "type": "investigation_report",
-            "mode": "alert_triggered" if state.get("alerts") else "proactive_hunting",
+            "mode": state.get("mode", "proactive_hunting"),
+            "source": state.get("source"),
         },
         "observed_facts": [
             state.get("normalized_data", {}).get("summary", {}),
