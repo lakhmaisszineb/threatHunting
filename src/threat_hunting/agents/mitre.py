@@ -1,50 +1,99 @@
-"""Mapping local et prudent vers MITRE ATT&CK."""
+"""
+Mapping MITRE ATT&CK fondé sur le comportement et ses preuves, pas sur un nom d'alerte.
+Les noms, tactiques et URL proviennent du bundle STIX officiel (voir core/mitre_data.py).
+"""
 
+import ipaddress
+from functools import lru_cache
 from typing import Any
 
+from threat_hunting import config
 from threat_hunting.agents.state import InvestigationState
+from threat_hunting.core.constants import FIELD_DST_IP, FIELD_SRC_IP, ZEEK_CONN, ZEEK_KEY
+from threat_hunting.core.mitre_data import load_attack_index
+
+CONF_ORDER = ["low", "medium", "high"]
 
 
-RULE_TO_TECHNIQUE = {
-    "possible_port_scan": {
-        "technique_id": "T1595",
-        "technique_name": "Active Scanning",
-        "tactic": "Reconnaissance",
-        "justification": (
-            "La règle a observé une même source contacter plusieurs ports. "
-            "Cela est compatible avec une reconnaissance active, sans la prouver."
-        ),
-    },
-}
+@lru_cache(maxsize=1)
+def _get_index() -> dict[str, dict[str, Any]]:
+    return load_attack_index(config.MITRE_STIX_PATH)
+
+
+def _cap(alert_conf: str | None, ceiling: str) -> str:
+    """La confiance du mapping ne dépasse ni celle de l'alerte, ni un plafond propre à la technique."""
+    ranks = [CONF_ORDER.index(c) for c in (alert_conf or "medium", ceiling) if c in CONF_ORDER]
+    return CONF_ORDER[min(ranks)]
+
+
+def _scan_scope(src_ip: str | None, zeek: dict[str, list[dict[str, Any]]]) -> str:
+    """'external' si la majorité des destinations contactées par la source sont publiques."""
+    dsts = {e.get(FIELD_DST_IP) for e in zeek.get(ZEEK_CONN, []) if e.get(FIELD_SRC_IP) == src_ip}
+    flags = []
+    for d in dsts:
+        try:
+            flags.append(ipaddress.ip_address(d).is_global)
+        except (ValueError, TypeError):
+            continue
+    return "external" if flags and sum(flags) / len(flags) > 0.5 else "internal"
+
+
+def _candidates(alert: dict[str, Any], zeek: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """[(technique_id, plafond de confiance, justification)] selon le comportement observé."""
+    rule, ev = alert.get("rule"), alert.get("evidence", {})
+    if rule == "possible_port_scan":
+        if _scan_scope(alert.get("src_ip"), zeek) == "external":
+            return [("T1595", "medium", "Une source contacte de nombreux ports de destinations externes : compatible avec un scan actif.")]
+        return [("T1046", "medium", "Une source contacte de nombreux ports de destinations internes : compatible avec une découverte de services.")]
+    if rule == "possible_beaconing":
+        return [("T1071", "low", "Connexions régulières vers une destination externe, compatibles avec un canal de commande ; le protocole applicatif n'est pas établi.")]
+    if rule == "possible_dns_tunneling":
+        out = [("T1071.004", "medium", "Sous-domaines nombreux et à forte entropie sous un même domaine parent : compatible avec un canal via DNS.")]
+        if ev.get("txt_null_share", 0) >= 0.3:
+            out.append(("T1572", "medium", "Part élevée de requêtes TXT/NULL : compatible avec l'encapsulation de données dans DNS."))
+        return out
+    if rule == "suspicious_outbound_port":
+        return [("T1571", "low", "Connexion sortante vers un port rarement utilisé par des services légitimes ; un port seul ne prouve rien.")]
+    if rule == "possible_data_exfiltration":
+        return [("T1048", "low", "Volume sortant fortement asymétrique ; compatible avec une exfiltration, mais aussi avec un upload légitime.")]
+    return []  # connection_burst, high_failed_connections : pas de technique justifiable avec ces seules preuves
 
 
 def mitre_mapping_agent(state: InvestigationState) -> dict[str, Any]:
     """Associe uniquement les comportements disposant d'une justification suffisante."""
+    index = _get_index()
+    zeek = state.get("normalized_data", {}).get(ZEEK_KEY, {})
     mappings: list[dict[str, Any]] = []
     seen: set[tuple[str, str | None]] = set()
+    skipped = 0
 
     for alert in state.get("alerts", []):
-        rule = alert.get("rule")
-        template = RULE_TO_TECHNIQUE.get(rule)
-        if not template:
-            continue
-
-        key = (template["technique_id"], alert.get("src_ip"))
-        if key in seen:
-            continue
-        seen.add(key)
-        mappings.append(
-            {
-                **template,
-                "source_rule": rule,
+        for tid, ceiling, why in _candidates(alert, zeek):
+            key = (tid, alert.get("src_ip"))
+            if key in seen:
+                continue
+            seen.add(key)
+            entry = index.get(tid)
+            if index and not entry:          # technique absente ou dépréciée dans STIX : on n'invente pas
+                skipped += 1
+                continue
+            mappings.append({
+                "technique_id": tid,
+                "technique_name": entry["name"] if entry else None,
+                "tactics": entry["tactics"] if entry else [],
+                "tactic": ", ".join(entry["tactics"]) if entry else None,
+                "url": entry["url"] if entry else None,
+                "attack_data": "verified" if entry else "stix_unavailable",
+                "justification": why,
+                "source_rule": alert.get("rule"),
                 "source_ip": alert.get("src_ip"),
                 "evidence_status": "supported_behavior_not_confirmed_attack",
-                "confidence": "low",
-            }
-        )
+                "confidence": _cap(alert.get("confidence"), ceiling),
+            })
 
+    note = "" if index else " ; STIX absent (python scripts/download_mitre.py)"
     return {
         "mitre_mappings": mappings,
         "current_step": "mitre_mapping_completed",
-        "messages": [f"[mitre_agent] {len(mappings)} mapping(s) produite(s)"],
+        "messages": [f"[mitre_agent] {len(mappings)} mapping(s) produite(s), {skipped} écartée(s){note}"],
     }

@@ -50,8 +50,7 @@ def test_agents_produce_structured_results():
     assert len(state["hypotheses"]) == 1
     assert state["network_analysis"]["analyses"][0]["evidence"]["connection_count"] == 2
     assert {item["value"] for item in state["ioc_findings"]} >= {"10.0.0.5", "192.0.2.10", "example.test"}
-    assert state["mitre_mappings"][0]["technique_id"] == "T1595"
-
+    assert state["mitre_mappings"][0]["technique_id"] == "T1046"
 
 def test_supervisor_does_not_claim_confirmed_compromise():
     state = {

@@ -1,0 +1,234 @@
+{
+  "meta": {
+    "generated_at": "2026-11-30T18:56:13.640238+00:00",
+    "version": "0.3.0",
+    "type": "investigation_report",
+    "mode": "proactive_hunting",
+    "source": {
+      "type": "pcap",
+      "file": "b0b6bda228bc.pcap",
+      "job_id": "b0b6bda228bc"
+    }
+  },
+  "summary": "1 alerte(s) couvrant 1 comportement(s) ; sévérité maximale : medium ; 2 IOC observé(s) ; 1 technique(s) ATT&CK associée(s).",
+  "highest_severity": "medium",
+  "observed_facts": [
+    {
+      "total_connections": 25,
+      "unique_src_ips": 1,
+      "unique_dst_ips": 1
+    },
+    {
+      "alert_count": 1
+    }
+  ],
+  "suspicious_behaviors": [
+    {
+      "behavior": "beaconing",
+      "alert_count": 1,
+      "max_severity": "medium",
+      "confidence": "high",
+      "rules": [
+        "possible_beaconing"
+      ],
+      "source_ips": [
+        "10.0.0.5"
+      ],
+      "criteria": ">= 8 connexions vers une même destination externe, intervalle moyen 5-3600s, CV <= 0.25."
+    }
+  ],
+  "alerts": [
+    {
+      "rule": "possible_beaconing",
+      "behavior": "beaconing",
+      "severity": "medium",
+      "confidence": "high",
+      "score": 0.86,
+      "src_ip": "10.0.0.5",
+      "dst_ip": "45.33.32.156",
+      "description": "10.0.0.5 contacte 45.33.32.156:443 environ toutes les 60s (25 connexions, CV=0.01).",
+      "criteria": ">= 8 connexions vers une même destination externe, intervalle moyen 5-3600s, CV <= 0.25.",
+      "thresholds": {
+        "beacon_min_events": 8,
+        "beacon_max_cv": 0.25
+      },
+      "evidence": {
+        "dst_port": 443,
+        "proto": "tcp",
+        "connection_count": 25,
+        "mean_interval_s": 60.03,
+        "cv": 0.015,
+        "first_seen": 1700000000.278854,
+        "last_seen": 1700001440.914426
+      },
+      "limitations": [
+        "Mises à jour, supervision, clients de messagerie et heartbeats légitimes sont périodiques.",
+        "Un C2 avec jitter élevé échappe à ce critère."
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H-001",
+      "status": "open",
+      "rule": "possible_beaconing",
+      "title": "L'hôte pourrait communiquer périodiquement avec un serveur externe",
+      "description": "Des connexions à intervalle régulier vers une même destination ont été observées. Cela peut indiquer un canal de commande, mais aussi une mise à jour, une supervision ou un heartbeat légitime.",
+      "source_ip": "10.0.0.5",
+      "evidence_to_collect": [
+        "Le processus ou l'application à l'origine des connexions",
+        "La réputation et le rôle de la destination",
+        "La régularité des intervalles et les volumes échangés"
+      ],
+      "alert_reference": {
+        "rule": "possible_beaconing",
+        "source_ip": "10.0.0.5",
+        "description": "10.0.0.5 contacte 45.33.32.156:443 environ toutes les 60s (25 connexions, CV=0.01)."
+      }
+    }
+  ],
+  "network_analysis": {
+    "analyses": [
+      {
+        "alert_rule": "possible_beaconing",
+        "source_ip": "10.0.0.5",
+        "conclusion": "Les événements disponibles soutiennent le comportement détecté, sans confirmer une compromission.",
+        "confidence": "medium",
+        "evidence": {
+          "alert_rule": "possible_beaconing",
+          "source_ip": "10.0.0.5",
+          "connection_count": 25,
+          "dns_event_count": 0,
+          "weird_event_count": 0,
+          "unique_destination_ips": [
+            "45.33.32.156"
+          ],
+          "unique_destination_ports": [
+            443
+          ],
+          "connection_states": {
+            "SF": 25
+          }
+        }
+      }
+    ],
+    "total_analyzed_alerts": 1,
+    "source": "normalized_zeek_events"
+  },
+  "ioc_findings": [
+    {
+      "type": "ip",
+      "value": "10.0.0.5",
+      "observed": true,
+      "cti_status": "skipped_private",
+      "cti_sources": [],
+      "confidence": "low",
+      "evidence_references": [
+        "zeek.conn[0].id.orig_h",
+        "zeek.conn[1].id.orig_h",
+        "zeek.conn[2].id.orig_h",
+        "zeek.conn[3].id.orig_h",
+        "zeek.conn[4].id.orig_h",
+        "zeek.conn[5].id.orig_h",
+        "zeek.conn[6].id.orig_h",
+        "zeek.conn[7].id.orig_h",
+        "zeek.conn[8].id.orig_h",
+        "zeek.conn[9].id.orig_h",
+        "zeek.conn[10].id.orig_h",
+        "zeek.conn[11].id.orig_h",
+        "zeek.conn[12].id.orig_h",
+        "zeek.conn[13].id.orig_h",
+        "zeek.conn[14].id.orig_h",
+        "zeek.conn[15].id.orig_h",
+        "zeek.conn[16].id.orig_h",
+        "zeek.conn[17].id.orig_h",
+        "zeek.conn[18].id.orig_h",
+        "zeek.conn[19].id.orig_h",
+        "zeek.conn[20].id.orig_h",
+        "zeek.conn[21].id.orig_h",
+        "zeek.conn[22].id.orig_h",
+        "zeek.conn[23].id.orig_h",
+        "zeek.conn[24].id.orig_h"
+      ],
+      "related_source_ips": [
+        "10.0.0.5"
+      ]
+    },
+    {
+      "type": "ip",
+      "value": "45.33.32.156",
+      "observed": true,
+      "cti_status": "not_configured",
+      "cti_sources": [],
+      "confidence": "low",
+      "evidence_references": [
+        "zeek.conn[0].id.resp_h",
+        "zeek.conn[1].id.resp_h",
+        "zeek.conn[2].id.resp_h",
+        "zeek.conn[3].id.resp_h",
+        "zeek.conn[4].id.resp_h",
+        "zeek.conn[5].id.resp_h",
+        "zeek.conn[6].id.resp_h",
+        "zeek.conn[7].id.resp_h",
+        "zeek.conn[8].id.resp_h",
+        "zeek.conn[9].id.resp_h",
+        "zeek.conn[10].id.resp_h",
+        "zeek.conn[11].id.resp_h",
+        "zeek.conn[12].id.resp_h",
+        "zeek.conn[13].id.resp_h",
+        "zeek.conn[14].id.resp_h",
+        "zeek.conn[15].id.resp_h",
+        "zeek.conn[16].id.resp_h",
+        "zeek.conn[17].id.resp_h",
+        "zeek.conn[18].id.resp_h",
+        "zeek.conn[19].id.resp_h",
+        "zeek.conn[20].id.resp_h",
+        "zeek.conn[21].id.resp_h",
+        "zeek.conn[22].id.resp_h",
+        "zeek.conn[23].id.resp_h",
+        "zeek.conn[24].id.resp_h"
+      ],
+      "related_source_ips": [
+        "10.0.0.5"
+      ]
+    }
+  ],
+  "cti_summary": {
+    "statuses": {
+      "skipped_private": 1,
+      "not_configured": 1
+    },
+    "flagged": []
+  },
+  "mitre_mappings": [
+    {
+      "technique_id": "T1071",
+      "technique_name": "Application Layer Protocol",
+      "tactics": [
+        "command-and-control"
+      ],
+      "tactic": "command-and-control",
+      "url": "https://attack.mitre.org/techniques/T1071",
+      "attack_data": "verified",
+      "justification": "Connexions régulières vers une destination externe, compatibles avec un canal de commande ; le protocole applicatif n'est pas établi.",
+      "source_rule": "possible_beaconing",
+      "source_ip": "10.0.0.5",
+      "evidence_status": "supported_behavior_not_confirmed_attack",
+      "confidence": "low"
+    }
+  ],
+  "consistency_checks": [],
+  "conclusion": "Des comportements réseau suspects sont soutenus par les événements disponibles. Une compromission ne peut pas être confirmée avec ces seules données.",
+  "confidence": "medium",
+  "limitations": [
+    "Les comportements détectés sont des signaux qui nécessitent une validation humaine.",
+    "Aucun enrichissement CTI externe n'a été effectué (clé API absente ou IOC privés).",
+    "Mises à jour, supervision, clients de messagerie et heartbeats légitimes sont périodiques.",
+    "Un C2 avec jitter élevé échappe à ce critère."
+  ],
+  "recommendations": [
+    "Vérifier le rôle et l'autorisation de l'hôte source.",
+    "Examiner les journaux de l'hôte et la période exacte des événements.",
+    "Identifier le processus à l'origine des connexions périodiques et vérifier la légitimité de la destination."
+  ]
+}

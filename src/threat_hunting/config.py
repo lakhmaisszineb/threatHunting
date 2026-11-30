@@ -12,40 +12,61 @@ from dotenv import load_dotenv
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-# --- Chemins ---
+#  Chemins 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR / "data"))
 REPORTS_DIR = DATA_DIR / "reports"
 ZEEK_LOGS_DIR = DATA_DIR / "zeek_logs"
 PCAPS_DIR = DATA_DIR / "pcaps"
 
-# --- Zeek / PCAP ---
+#  Zeek / PCAP 
 ZEEK_BIN = os.getenv("ZEEK_BIN", "")          # vide = recherche auto (PATH, /opt/zeek/bin)
 ZEEK_TIMEOUT = int(os.getenv("ZEEK_TIMEOUT", "300"))
 MAX_PCAP_MB = int(os.getenv("MAX_PCAP_MB", "200"))
 
-# --- LLM (optionnel : aucun agent actuel n'en a besoin) ---
+#  LLM (optionnel : aucun agent actuel n'en a besoin) 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or None
 if not GROQ_API_KEY:
     logger.info("GROQ_API_KEY absente : les agents tournent en mode déterministe.")
 LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 
-# --- Noms des agents ---
+#  Noms des agents 
 AGENT_SUPERVISOR = "supervisor"
 AGENT_HYPOTHESIS = "hypothesis_agent"
 AGENT_NETWORK = "network_agent"
 AGENT_IOC_CTI = "ioc_cti_agent"
 AGENT_MITRE = "mitre_agent"
 
-# --- SIEM (Mode A, optionnel) ---
+#  SIEM (Mode A, optionnel) 
 SIEM_ENABLED = os.getenv("SIEM_ENABLED", "false").lower() == "true"
 SIEM_TYPE = os.getenv("SIEM_TYPE", "wazuh")
 SIEM_URL = os.getenv("SIEM_URL", "")
 SIEM_USER = os.getenv("SIEM_USER", "")
 SIEM_PASSWORD = os.getenv("SIEM_PASSWORD", "")
 
-# --- CTI (optionnel) ---
+#  CTI (optionnel) 
 VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY") or None
 
 MAX_RELATED_EVENTS = 50
+
+
+#  MITRE ATT&CK  
+MITRE_STIX_PATH = Path(os.getenv("MITRE_STIX_PATH", DATA_DIR / "mitre" / "enterprise-attack.json"))
+
+#  CTI  
+CTI_MAX_LOOKUPS = int(os.getenv("CTI_MAX_LOOKUPS", "10"))      # IOC enrichis par investigation
+CTI_TIMEOUT = int(os.getenv("CTI_TIMEOUT", "10"))
+VT_MIN_INTERVAL = float(os.getenv("VT_MIN_INTERVAL", "15"))
+
+
+#  Wazuh Indexer (Mode A, Phase 3) 
+# Les alertes Wazuh sont stockées dans l'Indexer (port 9200, index wazuh-alerts-*), pas dans l'API manager (55000).
+SIEM_INDEX = os.getenv("SIEM_INDEX", "wazuh-alerts-*")
+SIEM_VERIFY_TLS = os.getenv("SIEM_VERIFY_TLS", "true").lower() != "false"
+SIEM_CA_CERT = os.getenv("SIEM_CA_CERT", "")      # chemin d'un certificat CA (certificat auto-signé)
+SIEM_TIMEOUT = int(os.getenv("SIEM_TIMEOUT", "15"))
+
+#  API (Phase 3) 
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
+MAX_WORKERS = int(os.getenv("MAX_WORKERS", "2"))    # 4 req/min en offre gratuite

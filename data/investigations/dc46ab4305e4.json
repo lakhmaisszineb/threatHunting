@@ -1,0 +1,58 @@
+{
+  "id": "dc46ab4305e4",
+  "mode": "alert_triggered",
+  "status": "completed",
+  "source": {
+    "type": "import",
+    "alert_count": 1,
+    "zeek_job_id": "b0b6bda228bc"
+  },
+  "created_at": "2026-11-30T19:02:43.760267+00:00",
+  "updated_at": "2026-11-30T19:02:43.816226+00:00",
+  "current_step": null,
+  "steps": [
+    {
+      "name": "load_alerts",
+      "status": "done",
+      "started_at": "2026-11-30T19:02:43.764532+00:00",
+      "finished_at": "2026-11-30T19:02:43.772560+00:00"
+    },
+    {
+      "name": "hypothesis_agent",
+      "status": "done",
+      "started_at": "2026-11-30T19:02:43.797826+00:00",
+      "finished_at": "2026-11-30T19:02:43.802575+00:00"
+    },
+    {
+      "name": "network_agent",
+      "status": "done",
+      "started_at": "2026-11-30T19:02:43.803349+00:00",
+      "finished_at": "2026-11-30T19:02:43.805319+00:00"
+    },
+    {
+      "name": "ioc_cti_agent",
+      "status": "done",
+      "started_at": "2026-11-30T19:02:43.806037+00:00",
+      "finished_at": "2026-11-30T19:02:43.808801+00:00"
+    },
+    {
+      "name": "mitre_agent",
+      "status": "done",
+      "started_at": "2026-11-30T19:02:43.809636+00:00",
+      "finished_at": "2026-11-30T19:02:43.811750+00:00"
+    },
+    {
+      "name": "supervisor",
+      "status": "done",
+      "started_at": "2026-11-30T19:02:43.812614+00:00",
+      "finished_at": "2026-11-30T19:02:43.814556+00:00"
+    }
+  ],
+  "alert_count": 1,
+  "highest_severity": "medium",
+  "behaviors": [
+    "siem_alert"
+  ],
+  "confidence": "medium",
+  "error": null
+}

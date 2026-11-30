@@ -1,0 +1,76 @@
+{
+  "id": "b0b6bda228bc",
+  "mode": "proactive_hunting",
+  "status": "completed",
+  "source": {
+    "type": "pcap",
+    "file": "beaconing.pcap",
+    "size_bytes": 27024
+  },
+  "created_at": "2026-11-30T18:56:12.769107+00:00",
+  "updated_at": "2026-11-30T18:56:13.641574+00:00",
+  "current_step": null,
+  "steps": [
+    {
+      "name": "validate_pcap",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:12.772149+00:00",
+      "finished_at": "2026-11-30T18:56:12.779433+00:00"
+    },
+    {
+      "name": "zeek",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:12.779821+00:00",
+      "finished_at": "2026-11-30T18:56:13.609067+00:00"
+    },
+    {
+      "name": "parse",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.609624+00:00",
+      "finished_at": "2026-11-30T18:56:13.610501+00:00"
+    },
+    {
+      "name": "detect",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.610925+00:00",
+      "finished_at": "2026-11-30T18:56:13.612612+00:00"
+    },
+    {
+      "name": "hypothesis_agent",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.626140+00:00",
+      "finished_at": "2026-11-30T18:56:13.631451+00:00"
+    },
+    {
+      "name": "network_agent",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.631906+00:00",
+      "finished_at": "2026-11-30T18:56:13.633627+00:00"
+    },
+    {
+      "name": "ioc_cti_agent",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.634089+00:00",
+      "finished_at": "2026-11-30T18:56:13.635806+00:00"
+    },
+    {
+      "name": "mitre_agent",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.636266+00:00",
+      "finished_at": "2026-11-30T18:56:13.639274+00:00"
+    },
+    {
+      "name": "supervisor",
+      "status": "done",
+      "started_at": "2026-11-30T18:56:13.639726+00:00",
+      "finished_at": "2026-11-30T18:56:13.640804+00:00"
+    }
+  ],
+  "alert_count": 1,
+  "highest_severity": "medium",
+  "behaviors": [
+    "beaconing"
+  ],
+  "confidence": "medium",
+  "error": null
+}

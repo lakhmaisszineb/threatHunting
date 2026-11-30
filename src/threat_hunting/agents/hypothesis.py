@@ -1,6 +1,8 @@
 """Génération déterministe d'hypothèses d'investigation."""
 
 from typing import Any
+from threat_hunting.agents.hypothesis_templates import EXTRA_HYPOTHESES
+
 
 from threat_hunting.agents.state import InvestigationState
 
@@ -44,6 +46,7 @@ RULE_HYPOTHESES = {
         ],
     },
 }
+RULE_HYPOTHESES.update(EXTRA_HYPOTHESES)
 
 
 def hypothesis_agent(state: InvestigationState) -> dict[str, Any]:

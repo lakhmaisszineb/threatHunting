@@ -1,56 +1,159 @@
-"""Superviseur déterministe de l'investigation."""
+"""Superviseur déterministe : valide la cohérence des résultats et assemble le rapport final."""
 
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
 from threat_hunting.agents.state import InvestigationState
 
+SEVERITY_ORDER = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
-def _build_conclusion(state: InvestigationState) -> tuple[str, str]:
-    """Produit une conclusion prudente à partir des alertes et preuves présentes."""
+RECOMMENDATIONS = {
+    "port_scanning": "Identifier l'hôte source et vérifier s'il s'agit d'un scanner autorisé ; sinon l'isoler et examiner ses journaux.",
+    "beaconing": "Identifier le processus à l'origine des connexions périodiques et vérifier la légitimité de la destination.",
+    "dns_anomaly": "Examiner le domaine parent et les requêtes de l'hôte ; envisager un blocage DNS temporaire après validation.",
+    "suspicious_outbound": "Vérifier l'autorisation du flux sortant, son contenu et la destination ; restreindre l'egress si injustifié.",
+}
+GENERAL_RECOMMENDATIONS = [
+    "Vérifier le rôle et l'autorisation de l'hôte source.",
+    "Examiner les journaux de l'hôte et la période exacte des événements.",
+]
+
+
+def _check_consistency(state: InvestigationState) -> list[dict[str, str]]:
+    """Détecte les incohérences entre alertes, preuves, hypothèses, IOC et mappings."""
+    checks: list[dict[str, str]] = []
     alerts = state.get("alerts", [])
-    network_analysis = state.get("network_analysis", {})
+    analyses = (state.get("network_analysis") or {}).get("analyses", [])
+
+    for a in analyses:
+        ev = a.get("evidence", {})
+        if not ev.get("connection_count") and not ev.get("dns_event_count"):
+            checks.append({"code": "alert_without_evidence", "level": "warning",
+                           "message": f"Alerte {a.get('alert_rule')} ({a.get('source_ip')}) : aucun événement correspondant dans les données chargées."})
+    if len(state.get("hypotheses", [])) != len(alerts):
+        checks.append({"code": "hypothesis_mismatch", "level": "warning",
+                       "message": f"{len(alerts)} alerte(s) mais {len(state.get('hypotheses', []))} hypothèse(s)."})
+
+    alert_ips = {a.get(k) for a in alerts for k in ("src_ip", "dst_ip")}
+    for ioc in state.get("ioc_findings", []):
+        verdict = (ioc.get("cti") or {}).get("verdict")
+        if verdict in ("malicious", "suspicious") and ioc["value"] not in alert_ips:
+            checks.append({"code": "cti_signal_without_alert", "level": "warning",
+                           "message": f"{ioc['value']} est jugé {verdict} par la CTI sans alerte associée : à examiner."})
+    for m in state.get("mitre_mappings", []):
+        if m.get("attack_data") != "verified":
+            checks.append({"code": "mitre_unverified", "level": "info",
+                           "message": f"{m['technique_id']} non vérifiée dans STIX (bundle absent)."})
+            break
+    return checks
+
+
+def _cti_summary(iocs: list[dict[str, Any]]) -> dict[str, Any]:
+    statuses = Counter(i.get("cti_status", "not_checked") for i in iocs)
+    flagged = [{"value": i["value"], "type": i["type"], "verdict": i["cti"]["verdict"]}
+               for i in iocs if (i.get("cti") or {}).get("verdict") in ("malicious", "suspicious")]
+    return {"statuses": dict(statuses), "flagged": flagged}
+
+
+def _group_behaviors(alerts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for a in alerts:
+        groups[a.get("behavior") or a.get("rule", "unknown")].append(a)
+    out = []
+    for behavior, items in groups.items():
+        top = max(items, key=lambda a: SEVERITY_ORDER.get(a.get("severity", "low"), 0))
+        out.append({
+            "behavior": behavior, "alert_count": len(items),
+            "max_severity": top.get("severity", "low"),
+            "confidence": top.get("confidence", "unknown"),
+            "rules": sorted({a.get("rule") for a in items}),
+            "source_ips": sorted({a.get("src_ip") for a in items if a.get("src_ip")}),
+            "criteria": top.get("criteria", ""),
+        })
+    return out
+
+
+def _build_conclusion(state: InvestigationState, cti: dict[str, Any]) -> tuple[str, str]:
+    """Conclusion prudente. 'high' exige deux signaux indépendants ; jamais de compromission affirmée."""
+    alerts = state.get("alerts", [])
+    analyses = (state.get("network_analysis") or {}).get("analyses")
     if not alerts:
         return "Aucun comportement suspect n'a été détecté dans les données analysées.", "low"
-    if not network_analysis.get("analyses"):
+    if not analyses:
         return "Des alertes existent, mais les données réseau associées sont insuffisantes.", "low"
+
+    behaviors_per_ip = defaultdict(set)
+    for a in alerts:
+        behaviors_per_ip[a.get("src_ip")].add(a.get("behavior") or a.get("rule"))
+    corroborated = bool(cti["flagged"]) or any(len(b) >= 2 for b in behaviors_per_ip.values())
+    strong = any(a.get("confidence") == "high" for a in alerts)
+    confidence = "high" if corroborated and strong else "medium"
     return (
         "Des comportements réseau suspects sont soutenus par les événements disponibles. "
         "Une compromission ne peut pas être confirmée avec ces seules données.",
-        "medium",
+        confidence,
     )
 
 
 def supervisor_node(state: InvestigationState) -> dict[str, Any]:
     """Vérifie la cohérence des résultats et assemble un rapport structuré."""
-    conclusion, confidence = _build_conclusion(state)
+    alerts = state.get("alerts", [])
+    iocs = state.get("ioc_findings", [])
+    cti = _cti_summary(iocs)
+    conclusion, confidence = _build_conclusion(state, cti)
+    behaviors = _group_behaviors(alerts)
+    highest = max((a.get("severity", "low") for a in alerts), key=lambda s: SEVERITY_ORDER.get(s, 0), default="none")
+
+    limitations = ["Les comportements détectés sont des signaux qui nécessitent une validation humaine."]
+    cti_statuses = cti["statuses"]
+    if not cti_statuses or set(cti_statuses) <= {"not_configured", "skipped_private", "not_checked"}:
+        limitations.append("Aucun enrichissement CTI externe n'a été effectué (clé API absente ou IOC privés).")
+    elif any(s in cti_statuses for s in ("rate_limited", "timeout", "unavailable", "auth_error", "skipped_limit")):
+        limitations.append("L'enrichissement CTI est partiel (quota, délai, erreur ou limite de requêtes).")
+    if any(m.get("attack_data") != "verified" for m in state.get("mitre_mappings", [])):
+        limitations.append("Les correspondances MITRE n'ont pas été validées contre le bundle STIX.")
+    for a in alerts:
+        for lim in a.get("limitations", []):
+            if lim not in limitations:
+                limitations.append(lim)
+
+    recommendations = list(GENERAL_RECOMMENDATIONS)
+    for b in behaviors:
+        rec = RECOMMENDATIONS.get(b["behavior"])
+        if rec and rec not in recommendations:
+            recommendations.append(rec)
+
+    summary = (f"{len(alerts)} alerte(s) couvrant {len(behaviors)} comportement(s) ; "
+               f"sévérité maximale : {highest} ; {len(iocs)} IOC observé(s) ; "
+               f"{len(state.get('mitre_mappings', []))} technique(s) ATT&CK associée(s).")
+
     report = {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "version": "0.2.0",
+            "version": "0.3.0",
             "type": "investigation_report",
             "mode": state.get("mode", "proactive_hunting"),
             "source": state.get("source"),
         },
+        "summary": summary,
+        "highest_severity": highest,
         "observed_facts": [
             state.get("normalized_data", {}).get("summary", {}),
-            {"alert_count": len(state.get("alerts", []))},
+            {"alert_count": len(alerts)},
         ],
-        "alerts": state.get("alerts", []),
+        "suspicious_behaviors": behaviors,
+        "alerts": alerts,
         "hypotheses": state.get("hypotheses", []),
         "network_analysis": state.get("network_analysis", {}),
-        "ioc_findings": state.get("ioc_findings", []),
+        "ioc_findings": iocs,
+        "cti_summary": cti,
         "mitre_mappings": state.get("mitre_mappings", []),
+        "consistency_checks": _check_consistency(state),
         "conclusion": conclusion,
         "confidence": confidence,
-        "limitations": [
-            "L'enrichissement CTI distant n'est pas exécuté dans ce mode hors ligne.",
-            "Les comportements détectés sont des signaux qui nécessitent une validation humaine.",
-        ],
-        "recommendations": [
-            "Vérifier le rôle et l'autorisation de l'hôte source.",
-            "Examiner les journaux de l'hôte et la période exacte des événements.",
-        ],
+        "limitations": limitations,
+        "recommendations": recommendations,
     }
     return {
         "final_report": report,

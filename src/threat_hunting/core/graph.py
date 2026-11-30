@@ -31,13 +31,27 @@ def build_investigation_graph():
     return workflow.compile()
 
 
+AGENT_ORDER = ["hypothesis_agent", "network_agent", "ioc_cti_agent", "mitre_agent", "supervisor"]
+STEP_TO_AGENT = {
+    "hypotheses_completed": "hypothesis_agent",
+    "network_analysis_completed": "network_agent",
+    "ioc_cti_completed": "ioc_cti_agent",
+    "mitre_mapping_completed": "mitre_agent",
+    "supervisor_completed": "supervisor",
+}
+
+
 def run_investigation(
     normalized_data: dict,
     alerts: list[dict],
     mode: str = "proactive_hunting",
     source: dict | None = None,
+    on_progress=None,
 ) -> dict:
-    """Exécute une investigation (même workflow pour les modes A et B)."""
+    """Exécute une investigation (même workflow pour les modes A et B).
+
+    on_progress(agent, "running" | "done") est appelé au fil du graphe (suivi côté API).
+    """
     initial_state = {
         "mode": mode,
         "source": source,
@@ -48,4 +62,18 @@ def run_investigation(
         "mitre_mappings": [],
         "messages": [],
     }
-    return build_investigation_graph().invoke(initial_state)
+    graph = build_investigation_graph()
+    if on_progress is None:
+        return graph.invoke(initial_state)
+
+    on_progress(AGENT_ORDER[0], "running")
+    final = initial_state
+    for state in graph.stream(initial_state, stream_mode="values"):
+        final = state
+        agent = STEP_TO_AGENT.get(state.get("current_step"))
+        if agent:
+            on_progress(agent, "done")
+            nxt = AGENT_ORDER.index(agent) + 1
+            if nxt < len(AGENT_ORDER):
+                on_progress(AGENT_ORDER[nxt], "running")
+    return final
