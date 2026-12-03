@@ -1,0 +1,35 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-gray-50 text-konan-dark dark:bg-konan-darkBg dark:text-gray-100 font-sans antialiased transition-colors duration-300;
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply bg-white/80 dark:bg-[#231E30]/80 backdrop-blur-md border border-gray-200 dark:border-gray-800;
+  }
+  .glass-card {
+    @apply bg-white dark:bg-[#231E30] border border-gray-100 dark:border-gray-800 shadow-sm hover:shadow-md transition-all duration-300 rounded-xl;
+  }
+}
+
+/* Scrollbar élégante */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-gray-300 dark:bg-gray-700 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-gray-400 dark:bg-gray-600;
+}

@@ -1,0 +1,93 @@
+{
+  "app": {
+    "name": "KONAN",
+    "subtitle": "Chasse aux Menaces Réseau Intelligente"
+  },
+  "nav": {
+    "overview": "Tableau de Bord",
+    "new_investigation": "Nouvelle Investigation",
+    "investigations": "Investigations",
+    "threat_intel": "Renseignement sur les Menaces",
+    "network_analysis": "Analyse Réseau",
+    "settings": "Paramètres"
+  },
+  "overview": {
+    "title": "Vue d'Ensemble",
+    "total_investigations": "Total des Investigations",
+    "active_threats": "Menaces Actives",
+    "system_status": "État du Système",
+    "recent_activity": "Activité Récente",
+    "subtitle": "Vue claire des opérations de chasse aux menaces réseau.",
+    "completed": "Investigations terminées",
+    "alerts_processed": "Alertes traitées",
+    "trend": "Activité sur 7 jours",
+    "per_day": "Investigations par jour",
+    "open_history": "Voir toutes les investigations",
+    "error": "Impossible de charger les données du tableau de bord."
+  },
+  "investigations": {
+    "title": "Investigations",
+    "new_proactive": "Chasse Proactive",
+    "new_alert": "Investigation par Alerte",
+    "upload_pcap": "Téléverser un fichier PCAP",
+    "import_alerts": "Importer des Alertes Wazuh",
+    "status": {
+      "queued": "En file d'attente",
+      "running": "En cours",
+      "completed": "Terminé",
+      "failed": "Échoué"
+    },
+    "severity": {
+      "critical": "Critique",
+      "high": "Élevée",
+      "medium": "Moyenne",
+      "low": "Faible"
+      ,"none": "Aucune"
+    }
+  },
+  "agents": {
+    "title": "Flux de Travail des Agents",
+    "hypothesis": "Génération d'Hypothèses",
+    "network": "Analyse Réseau",
+    "ioc": "Enrichissement IOC / CTI",
+    "mitre": "Cartographie MITRE ATT&CK",
+    "supervisor": "Supervision et Rapport",
+    "pending": "En attente",
+    "active": "En traitement",
+    "completed": "Terminé",
+    "status": { "pending": "En attente", "running": "En cours", "done": "Terminé", "failed": "Échec" }
+  },
+  "common": {
+    "loading": "Chargement...",
+    "error": "Une erreur est survenue",
+    "retry": "Réessayer",
+    "download_pdf": "Télécharger le rapport PDF",
+    "no_data": "Aucune donnée disponible",
+    "none": "Aucune"
+  },
+  "new": {
+    "title": "Démarrer une investigation", "subtitle": "Choisissez une source de preuves. Les résultats reflètent les données du workflow.",
+    "pcapTitle": "Chasse réseau proactive", "pcapDescription": "Téléversez une capture réseau pour l'analyse Zeek et la détection.",
+    "alertTitle": "Investigation déclenchée par une alerte", "alertDescription": "Importez un export Wazuh au format JSON ou NDJSON.",
+    "choosePcap": "Choisir un fichier PCAP ou PCAPNG", "chooseAlerts": "Choisir un export JSON ou NDJSON",
+    "maxSize": "La limite configurée par l'API est appliquée.", "maxMb": "Taille maximale : {{size}} Mo.", "acceptedFormats": "Jusqu'à 5 Mo · JSON ou NDJSON Wazuh",
+    "imported": "{{count}} alertes importées · {{skipped}} ignorées", "startPcap": "Démarrer l'investigation PCAP", "startAlerts": "Démarrer l'investigation des alertes", "loadWazuh": "Charger les alertes Wazuh récentes", "orImport": "ou importer un fichier d'alertes"
+  },
+  "history": {
+    "title": "Investigations", "subtitle": "Recherchez et consultez les investigations renvoyées par l'API.", "search": "Rechercher ID, fichier ou comportement",
+    "filterStatus": "Filtrer par statut", "filterMode": "Filtrer par mode", "allStatuses": "Tous les statuts", "allModes": "Tous les modes",
+    "pcap": "Chasse PCAP", "alert": "Déclenchée par une alerte", "investigation": "Investigation", "empty": "Aucune investigation ne correspond à ces filtres."
+  },
+  "detail": {
+    "title": "Détail de l'investigation", "waiting": "Le rapport final n'est pas encore disponible.", "summary": "Synthèse du superviseur", "assessment": "Évaluation",
+    "confidence": "Confiance", "alertCount": "Nombre d'alertes", "limitations": "Limites", "behaviors": "Comportements suspects",
+    "noneObserved": "Aucun comportement suspect signalé.", "iocs": "Indicateurs de compromission", "mitre": "Correspondances MITRE ATT&CK", "evidence": "Preuves des alertes",
+    "rule": "Règle / comportement", "severity": "Gravité", "source": "IP source", "destination": "IP destination"
+  },
+  "intel": { "title": "Renseignement sur les menaces", "subtitle": "Indicateurs et état CTI signalés par les investigations terminées.", "empty": "Aucun indicateur signalé pour le moment.", "notEnriched": "Non enrichi", "noVerdict": "Aucun verdict signalé" },
+  "settings": {
+    "title": "Paramètres", "subtitle": "Préférences de l'interface et état des intégrations backend.", "preferences": "Préférences", "theme": "Thème", "language": "Langue",
+    "dark": "Sombre", "light": "Clair", "integrations": "État des intégrations", "available": "Disponible", "unavailable": "Indisponible",
+    "techniquesLoaded": "techniques chargées", "pcapLimit": "Taille maximale PCAP"
+  }
+}

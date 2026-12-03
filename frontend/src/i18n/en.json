@@ -1,0 +1,93 @@
+{
+  "app": {
+    "name": "KONAN",
+    "subtitle": "Intelligent Network Threat Hunting"
+  },
+  "nav": {
+    "overview": "Overview",
+    "new_investigation": "New Investigation",
+    "investigations": "Investigations",
+    "threat_intel": "Threat Intelligence",
+    "network_analysis": "Network Analysis",
+    "settings": "Settings"
+  },
+  "overview": {
+    "title": "Dashboard Overview",
+    "total_investigations": "Total Investigations",
+    "active_threats": "Active Threats",
+    "system_status": "System Status",
+    "recent_activity": "Recent Activity",
+    "subtitle": "A clear view of your network threat hunting operations.",
+    "completed": "Completed investigations",
+    "alerts_processed": "Alerts processed",
+    "trend": "7 day activity",
+    "per_day": "Investigations per day",
+    "open_history": "View all investigations",
+    "error": "Dashboard data could not be loaded."
+  },
+  "investigations": {
+    "title": "Investigations",
+    "new_proactive": "Proactive Network Hunting",
+    "new_alert": "Alert-Triggered Investigation",
+    "upload_pcap": "Upload PCAP File",
+    "import_alerts": "Import Wazuh Alerts",
+    "status": {
+      "queued": "Queued",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed"
+    },
+    "severity": {
+      "critical": "Critical",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+      ,"none": "None"
+    }
+  },
+  "agents": {
+    "title": "Agent Workflow",
+    "hypothesis": "Hypothesis Generation",
+    "network": "Network Analysis",
+    "ioc": "IOC / CTI Enrichment",
+    "mitre": "MITRE ATT&CK Mapping",
+    "supervisor": "Supervisor & Reporting",
+    "pending": "Pending",
+    "active": "Processing",
+    "completed": "Completed",
+    "status": { "pending": "Pending", "running": "Running", "done": "Completed", "failed": "Failed" }
+  },
+  "common": {
+    "loading": "Loading...",
+    "error": "An error occurred",
+    "retry": "Retry",
+    "download_pdf": "Download PDF Report",
+    "no_data": "No data available",
+    "none": "None"
+  },
+  "new": {
+    "title": "Start an investigation", "subtitle": "Choose an evidence source. Results will reflect data returned by the investigation workflow.",
+    "pcapTitle": "Proactive network hunting", "pcapDescription": "Upload a packet capture for Zeek analysis and threat detection.",
+    "alertTitle": "Alert triggered investigation", "alertDescription": "Import a Wazuh alert export in JSON or NDJSON format.",
+    "choosePcap": "Choose a PCAP or PCAPNG file", "chooseAlerts": "Choose a JSON or NDJSON alert export",
+    "maxSize": "The API enforces its configured upload limit.", "maxMb": "Maximum file size: {{size}} MB.", "acceptedFormats": "Up to 5 MB · Wazuh JSON or NDJSON",
+    "imported": "{{count}} alerts imported · {{skipped}} skipped", "startPcap": "Start PCAP investigation", "startAlerts": "Start alert investigation", "loadWazuh": "Load recent Wazuh alerts", "orImport": "or import an alert file"
+  },
+  "history": {
+    "title": "Investigations", "subtitle": "Search and review investigations returned by the API.", "search": "Search ID, file, or behavior",
+    "filterStatus": "Filter by status", "filterMode": "Filter by mode", "allStatuses": "All statuses", "allModes": "All modes",
+    "pcap": "PCAP hunting", "alert": "Alert triggered", "investigation": "Investigation", "empty": "No investigations match these filters."
+  },
+  "detail": {
+    "title": "Investigation detail", "waiting": "The final report is not available yet.", "summary": "Supervisor summary", "assessment": "Assessment",
+    "confidence": "Confidence", "alertCount": "Alert count", "limitations": "Limitations", "behaviors": "Suspicious behaviors",
+    "noneObserved": "No suspicious behaviors were reported.", "iocs": "Indicators of compromise", "mitre": "MITRE ATT&CK mappings", "evidence": "Alert evidence",
+    "rule": "Rule / behavior", "severity": "Severity", "source": "Source IP", "destination": "Destination IP"
+  },
+  "intel": { "title": "Threat intelligence", "subtitle": "Indicators and CTI status reported by completed investigations.", "empty": "No indicators have been reported yet.", "notEnriched": "Not enriched", "noVerdict": "No verdict reported" },
+  "settings": {
+    "title": "Settings", "subtitle": "Interface preferences and backend integration status.", "preferences": "Preferences", "theme": "Theme", "language": "Language",
+    "dark": "Dark", "light": "Light", "integrations": "Integration status", "available": "Available", "unavailable": "Unavailable",
+    "techniquesLoaded": "techniques loaded", "pcapLimit": "Maximum PCAP upload"
+  }
+}

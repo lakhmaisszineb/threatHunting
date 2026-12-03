@@ -23,6 +23,9 @@ from threat_hunting.tools.wazuh import WazuhClient, WazuhError, client_from_conf
 from .jobs import ALERT_JOB_STEPS, PCAP_STEPS, run_alert_job, run_pcap_job
 from .store import InvestigationStore, SettingsStore, valid_id
 
+
+
+
 logger = logging.getLogger(__name__)
 MAX_ALERT_FILE_BYTES = 5 * 1024 * 1024
 
@@ -60,8 +63,16 @@ def create_app(
             pool.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="Multi-Agent Threat Hunting API", version="0.3.0", lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
-                       allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type"])
+    # app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
+    #                    allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type"])
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     def get_or_404(inv_id: str, with_report: bool = False) -> dict:
         rec = store.get(inv_id, with_report)
