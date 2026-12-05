@@ -28,6 +28,17 @@ from threat_hunting.connectors import IngestionService
 
 from threat_hunting.storage import EventFilters
 
+import json
+import os
+
+from fastapi import Request
+
+from threat_hunting.connectors import ConnectorBatch
+from threat_hunting.receivers import (
+    SyslogReceiverManager,
+    verify_webhook_signature,
+)
+
 
 
 
@@ -74,6 +85,7 @@ def create_app(
     import_legacy=False,
     )
     ingestion = IngestionService(event_storage)
+    receiver_manager = SyslogReceiverManager(ingestion)
     pool = executor or ThreadPoolExecutor(max_workers=config.MAX_WORKERS)
     get_wazuh = wazuh_factory or (lambda: client_from_config(config))
     pcap_limit_mb = max_pcap_mb if max_pcap_mb is not None else config.MAX_PCAP_MB
@@ -82,6 +94,7 @@ def create_app(
     async def lifespan(_app):
         yield
 
+        await receiver_manager.close_all()
         event_storage.db.close_all()
 
         if hasattr(pool, "shutdown"):
@@ -292,16 +305,24 @@ def create_app(
         # Sources et événements normalisés
 
     @app.post("/api/sources", status_code=201)
-    def create_source(body: SourceCreate):
+    async def create_source(body: SourceCreate):
         try:
-            return ingestion.register_source(
+            source = ingestion.register_source(
                 name=body.name,
                 source_type=body.type,
                 config=body.config,
                 enabled=body.enabled,
             )
+
+            if source["type"] == "syslog" and source["enabled"]:
+                await receiver_manager.start_source(source)
+
+            return source
+
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
+        except OSError as exc:
+            raise HTTPException(409, f"Impossible de démarrer Syslog : {exc}") from None
 
     @app.get("/api/sources")
     def list_sources(enabled_only: bool = False):
@@ -316,21 +337,33 @@ def create_app(
         return source
 
     @app.put("/api/sources/{source_id}")
-    def update_source(source_id: str, body: SourceUpdate):
+    async def update_source(source_id: str, body: SourceUpdate):
+        current = event_storage.sources.get(source_id)
+
+        if current is None:
+            raise HTTPException(404, "Source introuvable.")
+
         updates = body.model_dump(exclude_unset=True)
 
         try:
+            await receiver_manager.stop_source(source_id)
+
             source = event_storage.sources.update(source_id, **updates)
+
+            if source["type"] == "syslog" and source["enabled"]:
+                await receiver_manager.start_source(source)
+
+            return source
+
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-
-        if source is None:
-            raise HTTPException(404, "Source introuvable.")
-
-        return source
+        except OSError as exc:
+            raise HTTPException(409, f"Impossible de redémarrer Syslog : {exc}") from None
 
     @app.delete("/api/sources/{source_id}", status_code=204)
-    def delete_source(source_id: str):
+    async def delete_source(source_id: str):
+        await receiver_manager.stop_source(source_id)
+
         if not event_storage.sources.delete(source_id):
             raise HTTPException(404, "Source introuvable.")
 
@@ -385,5 +418,90 @@ def create_app(
             raise HTTPException(404, "Événement introuvable.")
 
         return event
+    @app.post("/api/ingestion/webhooks/{source_id}", status_code=202)
+    async def receive_webhook(source_id: str, request: Request):
+        source = event_storage.sources.get(source_id)
+
+        if source is None:
+            raise HTTPException(404, "Source introuvable.")
+
+        if not source["enabled"]:
+            raise HTTPException(409, "Source désactivée.")
+
+        if source["type"] != "webhook":
+            raise HTTPException(400, "Cette source n'est pas un Webhook.")
+
+        config = source["config"]
+        secret_env = config.get("webhook_secret_env")
+
+        if not secret_env:
+            raise HTTPException(409, "Variable webhook_secret_env absente.")
+
+        secret = os.getenv(secret_env)
+
+        if not secret:
+            raise HTTPException(409, "Secret Webhook non configuré.")
+
+        body = bytearray()
+
+        async for chunk in request.stream():
+            body.extend(chunk)
+
+            if len(body) > 1024 * 1024:
+                raise HTTPException(413, "Payload supérieur à 1 Mo.")
+
+        raw_body = bytes(body)
+
+        signature = request.headers.get("X-ThreatHunt-Signature")
+
+        if not verify_webhook_signature(raw_body, signature, secret):
+            raise HTTPException(401, "Signature Webhook invalide.")
+
+        try:
+            payload = json.loads(raw_body)
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(400, "JSON invalide.") from None
+
+        records = payload if isinstance(payload, list) else [payload]
+
+        if not records or len(records) > 500:
+            raise HTTPException(400, "Nombre d'événements invalide.")
+
+        normalized_records = []
+
+        for record in records:
+            if not isinstance(record, dict):
+                raise HTTPException(400, "Chaque événement doit être un objet JSON.")
+
+            normalized_records.append({
+                **record,
+                "source_type": "webhook",
+                "event_type": record.get(
+                    "event_type",
+                    config.get("event_type", "webhook_event"),
+                ),
+                "raw_event": record,
+            })
+
+        batch = ConnectorBatch(
+            source_id=source_id,
+            source_type="webhook",
+            records=normalized_records,
+            collected_at=datetime.now(timezone.utc).isoformat(),
+            metadata={"transport": "http"},
+        )
+
+        try:
+            result = ingestion.ingest_batch(batch)
+        except Exception as exc:
+            logger.exception("Webhook ingestion failed for source %s", source_id)
+            raise HTTPException(422, "Échec de l'ingestion Webhook.") from exc
+
+        return {
+            "source_id": result.source_id,
+            "fetched": result.fetched,
+            "inserted": result.inserted,
+            "duplicates": result.duplicates,
+        }
 
     return app
