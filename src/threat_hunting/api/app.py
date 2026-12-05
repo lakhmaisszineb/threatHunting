@@ -23,6 +23,11 @@ from threat_hunting.tools.wazuh import WazuhClient, WazuhError, client_from_conf
 from .jobs import ALERT_JOB_STEPS, PCAP_STEPS, run_alert_job, run_pcap_job
 from .store import InvestigationStore, SettingsStore, valid_id
 
+from threat_hunting.storage import open_storage
+from threat_hunting.connectors import IngestionService
+
+from threat_hunting.storage import EventFilters
+
 
 
 
@@ -39,6 +44,18 @@ class AlertInvestigationRequest(BaseModel):
 class DetectionSettings(BaseModel):
     values: dict[str, Any]
 
+class SourceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    type: str = Field(min_length=1, max_length=50)
+    config: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+
+
+class SourceUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    config: dict[str, Any] | None = None
+    enabled: bool | None = None
+
 
 def create_app(
     data_dir: str | Path | None = None,
@@ -52,6 +69,11 @@ def create_app(
     pcaps_dir.mkdir(parents=True, exist_ok=True)
     logs_root.mkdir(parents=True, exist_ok=True)
     store, settings = InvestigationStore(data), SettingsStore(data)
+    event_storage = open_storage(
+    data / "event_storage",
+    import_legacy=False,
+    )
+    ingestion = IngestionService(event_storage)
     pool = executor or ThreadPoolExecutor(max_workers=config.MAX_WORKERS)
     get_wazuh = wazuh_factory or (lambda: client_from_config(config))
     pcap_limit_mb = max_pcap_mb if max_pcap_mb is not None else config.MAX_PCAP_MB
@@ -59,6 +81,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app):
         yield
+
+        event_storage.db.close_all()
+
         if hasattr(pool, "shutdown"):
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -264,5 +289,101 @@ def create_app(
                                        for d in (today - timedelta(days=i) for i in range(6, -1, -1))],
             "recent": recs[:5],
         }
+        # Sources et événements normalisés
+
+    @app.post("/api/sources", status_code=201)
+    def create_source(body: SourceCreate):
+        try:
+            return ingestion.register_source(
+                name=body.name,
+                source_type=body.type,
+                config=body.config,
+                enabled=body.enabled,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.get("/api/sources")
+    def list_sources(enabled_only: bool = False):
+        sources = event_storage.sources.list(enabled_only=enabled_only)
+        return {"total": len(sources), "items": sources}
+
+    @app.get("/api/sources/{source_id}")
+    def get_source(source_id: str):
+        source = event_storage.sources.get(source_id)
+        if source is None:
+            raise HTTPException(404, "Source introuvable.")
+        return source
+
+    @app.put("/api/sources/{source_id}")
+    def update_source(source_id: str, body: SourceUpdate):
+        updates = body.model_dump(exclude_unset=True)
+
+        try:
+            source = event_storage.sources.update(source_id, **updates)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+        if source is None:
+            raise HTTPException(404, "Source introuvable.")
+
+        return source
+
+    @app.delete("/api/sources/{source_id}", status_code=204)
+    def delete_source(source_id: str):
+        if not event_storage.sources.delete(source_id):
+            raise HTTPException(404, "Source introuvable.")
+
+        return Response(status_code=204)
+
+    @app.get("/api/events")
+    def list_events(
+        source_id: str | None = None,
+        source_type: str | None = None,
+        event_type: str | None = None,
+        severity: str | None = None,
+        ip: str | None = None,
+        hostname: str | None = None,
+        username: str | None = None,
+        text: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = Query(100, ge=1, le=1000),
+        offset: int = Query(0, ge=0),
+    ):
+        filters = EventFilters(
+            source_id=source_id,
+            source_type=source_type,
+            event_type=event_type,
+            severity=severity,
+            ip=ip,
+            hostname=hostname,
+            username=username,
+            text=text,
+            start=start,
+            end=end,
+        )
+
+        items, total = event_storage.events.query(
+            filters=filters,
+            limit=limit,
+            offset=offset,
+        )
+
+        return {
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "items": items,
+        }
+
+    @app.get("/api/events/{event_id}")
+    def get_event(event_id: str):
+        event = event_storage.events.get(event_id)
+
+        if event is None:
+            raise HTTPException(404, "Événement introuvable.")
+
+        return event
 
     return app
