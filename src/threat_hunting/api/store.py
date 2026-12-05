@@ -1,4 +1,4 @@
-"""Stockage fichier des investigations et des réglages de détection (aucune base de données)."""
+"""Stockage des investigations (SQLite, via threat_hunting.storage) et des réglages de détection (settings.json)."""
 
 import re
 import threading
@@ -11,6 +11,7 @@ import orjson
 
 from threat_hunting.core.detection_engine import DEFAULT_CONFIG as ENGINE_DEFAULTS
 from threat_hunting.core.detector import SimpleRuleDetector
+from threat_hunting.storage import open_storage
 
 ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
@@ -30,100 +31,43 @@ def _write(path: Path, obj: Any) -> None:
 
 
 class InvestigationStore:
-    """<root>/investigations/<id>.json (métadonnées) et <id>.report.json (rapport complet)."""
+    """Façade de compatibilité : même API qu'avant (create/get/set_status/set_step/complete/fail/list/delete),
+    mais adossée à SQLite. `app.py` et `jobs.py` n'ont pas besoin de changer.
+
+    `self.storage` donne accès aux nouveaux dépôts (événements, sources, alertes, audit...).
+    """
 
     def __init__(self, data_dir: str | Path):
-        self.root = Path(data_dir) / "investigations"
-        self.root.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
+        self.root = Path(data_dir) / "investigations"          # anciens JSON, conservés tels quels
+        self.storage = open_storage(data_dir)
+        self._repo = self.storage.investigations
 
-    def _meta(self, inv_id: str) -> Path:
-        return self.root / f"{inv_id}.json"
-
-    def _report(self, inv_id: str) -> Path:
-        return self.root / f"{inv_id}.report.json"
-
-    def create(self, mode: str, source: dict, steps: list[str], inv_id: str | None = None) -> dict:
-        inv_id = inv_id or uuid.uuid4().hex[:12]
-        rec = {
-            "id": inv_id, "mode": mode, "status": "queued", "source": source,
-            "created_at": _now(), "updated_at": _now(), "current_step": None,
-            "steps": [{"name": s, "status": "pending", "started_at": None, "finished_at": None} for s in steps],
-            "alert_count": 0, "highest_severity": "none", "behaviors": [], "confidence": None, "error": None,
-        }
-        with self._lock:
-            _write(self._meta(inv_id), rec)
-        return rec
+    def create(self, mode: str, source: dict, steps: list[str], inv_id: str | None = None,
+               dedup_key: str | None = None) -> dict:
+        return self._repo.create(mode, source, steps, inv_id, dedup_key)
 
     def get(self, inv_id: str, with_report: bool = False) -> dict | None:
-        if not valid_id(inv_id) or not self._meta(inv_id).exists():
+        if not valid_id(inv_id):
             return None
-        with self._lock:
-            rec = orjson.loads(self._meta(inv_id).read_bytes())
-            if with_report:
-                rp = self._report(inv_id)
-                rec["report"] = orjson.loads(rp.read_bytes()) if rp.exists() else None
-        return rec
-
-    def _mutate(self, inv_id: str, fn) -> None:
-        with self._lock:
-            rec = self.get(inv_id)
-            if rec is None:
-                return
-            fn(rec)
-            rec["updated_at"] = _now()
-            _write(self._meta(inv_id), rec)
+        return self._repo.get(inv_id, with_report)
 
     def set_status(self, inv_id: str, status: str) -> None:
-        self._mutate(inv_id, lambda r: r.update(status=status))
+        self._repo.set_status(inv_id, status)
 
     def set_step(self, inv_id: str, name: str, status: str) -> None:
-        def fn(rec):
-            for s in rec["steps"]:
-                if s["name"] == name:
-                    s["status"] = status
-                    if status == "running":
-                        s["started_at"] = _now()
-                        rec["current_step"] = name
-                    elif status in ("done", "failed"):
-                        s["finished_at"] = _now()
-        self._mutate(inv_id, fn)
+        self._repo.set_step(inv_id, name, status)
 
     def complete(self, inv_id: str, report: dict) -> None:
-        with self._lock:
-            _write(self._report(inv_id), report)
-
-            def fn(rec):
-                rec.update(status="completed", current_step=None,
-                           alert_count=len(report.get("alerts", [])),
-                           highest_severity=report.get("highest_severity", "none"),
-                           behaviors=[b["behavior"] for b in report.get("suspicious_behaviors", [])],
-                           confidence=report.get("confidence"))
-                for s in rec["steps"]:
-                    if s["status"] in ("pending", "running"):
-                        s["status"] = "done"
-            self._mutate(inv_id, fn)
+        self._repo.complete(inv_id, report)
 
     def fail(self, inv_id: str, error: str) -> None:
-        def fn(rec):
-            rec.update(status="failed", error=error[:500], current_step=None)
-            for s in rec["steps"]:
-                if s["status"] == "running":
-                    s["status"] = "failed"
-        self._mutate(inv_id, fn)
+        self._repo.fail(inv_id, error)
 
     def list(self) -> list[dict]:
-        with self._lock:
-            recs = [orjson.loads(p.read_bytes()) for p in self.root.glob("*.json") if not p.name.endswith(".report.json")]
-        return sorted(recs, key=lambda r: r["created_at"], reverse=True)
+        return self._repo.list()
 
     def delete(self, inv_id: str) -> bool:
-        if not valid_id(inv_id) or not self._meta(inv_id).exists():
-            return False
-        with self._lock:
-            self._meta(inv_id).unlink(missing_ok=True)
-            self._report(inv_id).unlink(missing_ok=True)
-        return True
+        return valid_id(inv_id) and self._repo.delete(inv_id)
 
 
 ALLOWED_DETECTION_KEYS = {**SimpleRuleDetector.DEFAULT_CONFIG, **ENGINE_DEFAULTS}

@@ -86,7 +86,7 @@ def create_app(
             raise HTTPException(409, {"kind": "not_configured", "message": "Wazuh n'est pas configuré (SIEM_URL, SIEM_USER, SIEM_PASSWORD dans .env)."})
         return client
 
-    # ---------- Santé et réglages ----------
+    #  Santé et réglages 
     @app.get("/api/health")
     def health():
         return {"status": "ok", "version": app.version}
@@ -122,7 +122,7 @@ def create_app(
     def reset_detection():
         return {"effective": settings.reset_detection()}
 
-    # ---------- Wazuh (Mode A) ----------
+    #  Wazuh (Mode A) 
     @app.get("/api/wazuh/status")
     def wazuh_status():
         client = get_wazuh()
@@ -153,7 +153,7 @@ def create_app(
             raise HTTPException(400, "Aucune alerte Wazuh exploitable dans ce fichier.")
         return {"alerts": alerts, "skipped": skipped}
 
-    # ---------- Investigations ----------
+    #  Investigations 
     @app.post("/api/investigations/pcap", status_code=202)
     async def start_pcap(file: UploadFile = File(...)):
         inv_id = uuid.uuid4().hex[:12]
@@ -226,7 +226,7 @@ def create_app(
         shutil.rmtree(logs_root / inv_id, ignore_errors=True)
         return Response(status_code=204)
 
-    # ---------- Alertes et statistiques (pages Alerts et Dashboard) ----------
+    #  Alertes et statistiques (pages Alerts et Dashboard) 
     @app.get("/api/alerts")
     def all_alerts(severity: str | None = None, behavior: str | None = None):
         out = []
