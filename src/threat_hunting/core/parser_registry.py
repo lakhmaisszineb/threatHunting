@@ -258,10 +258,134 @@ class ParserRegistry:
             import_id=import_id,
         )
 
+class FirewallJSONLParser:
+    name = "firewall_jsonl"
+
+    TIMESTAMP_FIELDS = ("timestamp", "time", "@timestamp", "_time")
+    SOURCE_IP_FIELDS = ("source_ip", "src_ip", "src", "srcip", "SourceIP")
+    DESTINATION_IP_FIELDS = (
+    "destination_ip",
+    "dest_ip",
+    "dst_ip",
+    "dst",
+    "dstip",
+    "DestinationIP",
+    )
+    SOURCE_PORT_FIELDS = (
+    "source_port",
+    "src_port",
+    "srcport",
+    "SourcePort",
+    )
+    DESTINATION_PORT_FIELDS = (
+    "destination_port",
+    "dest_port",
+    "dst_port",
+    "dstport",
+    "DestinationPort",
+    )
+    PROTOCOL_FIELDS = ("protocol", "proto", "Protocol")
+    ACTION_FIELDS = ("action", "disposition", "decision", "rule_action")
+    HOST_FIELDS = ("hostname", "host", "device_name", "firewall")
+
+    @staticmethod
+    def _first(record: dict, fields: tuple):
+        for field in fields:
+            value = record.get(field)
+            if value not in (None, ""):
+                return value
+        return None
+
+    def can_parse(self, path: Path, first_record: dict) -> bool:
+        has_timestamp = self._first(
+            first_record, self.TIMESTAMP_FIELDS
+        ) is not None
+
+        has_network_field = (
+            self._first(first_record, self.SOURCE_IP_FIELDS) is not None
+            or self._first(first_record, self.DESTINATION_IP_FIELDS) is not None
+        )
+
+        has_firewall_context = (
+            self._first(first_record, self.ACTION_FIELDS) is not None
+            or "event_type" in first_record
+            or "rule" in first_record
+        )
+
+        return has_timestamp and has_network_field and has_firewall_context
+
+    def parse(
+        self,
+        path: Path,
+        source_id: str | None = None,
+        import_id: str | None = None,
+    ) -> Iterator[NormalizedEvent]:
+
+        for line_number, record in _iter_jsonl(path):
+            try:
+                action = self._first(record, self.ACTION_FIELDS)
+
+                yield NormalizedEvent(
+                    source_type="firewall",
+                    event_type=str(
+                        record.get("event_type")
+                        or record.get("type")
+                        or "firewall_event"
+                    ),
+                    source_id=source_id,
+                    import_id=import_id,
+                    timestamp=self._first(
+                        record, self.TIMESTAMP_FIELDS
+                    ),
+                    severity=record.get("severity", "unknown"),
+                    source_ip=self._first(
+                        record, self.SOURCE_IP_FIELDS
+                    ),
+                    destination_ip=self._first(
+                        record, self.DESTINATION_IP_FIELDS
+                    ),
+                    source_port=self._first(
+                        record, self.SOURCE_PORT_FIELDS
+                    ),
+                    destination_port=self._first(
+                        record, self.DESTINATION_PORT_FIELDS
+                    ),
+                    protocol=self._first(
+                        record, self.PROTOCOL_FIELDS
+                    ),
+                    hostname=self._first(
+                        record, self.HOST_FIELDS
+                    ),
+                    description=str(action) if action is not None else (
+                        record.get("rule") or record.get("message")
+                    ),
+                    raw_event=record,
+                    normalized_fields={
+                        key: value
+                        for key, value in record.items()
+                        if key not in {
+                            *self.TIMESTAMP_FIELDS,
+                            *self.SOURCE_IP_FIELDS,
+                            *self.DESTINATION_IP_FIELDS,
+                            *self.SOURCE_PORT_FIELDS,
+                            *self.DESTINATION_PORT_FIELDS,
+                            *self.PROTOCOL_FIELDS,
+                            *self.ACTION_FIELDS,
+                            *self.HOST_FIELDS,
+                        }
+                    } | {"action": action},
+                )
+
+            except (TypeError, ValueError) as exc:
+                raise ParseError(
+                    f"Événement Firewall invalide à la ligne {line_number}"
+                ) from exc
+            
 
 def create_default_registry() -> ParserRegistry:
     """Crée le registre avec les parsers disponibles."""
     registry = ParserRegistry()
     registry.register(ZeekJSONLParser())
     registry.register(SuricataEVEParser())
+    registry.register(FirewallJSONLParser())
     return registry

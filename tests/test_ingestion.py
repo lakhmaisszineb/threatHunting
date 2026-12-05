@@ -1,11 +1,13 @@
 
 from datetime import datetime, timezone
+import json
 
 import pytest
 
 from threat_hunting.storage import open_storage
 from threat_hunting.connectors import (
     ConnectorBatch,
+    FileImportConnector,
     IngestionError,
     IngestionService,
 )
@@ -121,5 +123,55 @@ def test_checkpoint_updated_after_success(tmp_path):
     )
 
     assert storage.sources.get_checkpoint(source["id"]) == checkpoint
+
+    storage.db.close_all()
+
+
+def test_file_import_is_saved_in_sqlite(tmp_path):
+    storage, service, source = create_service(tmp_path)
+
+    file_path = tmp_path / "conn.log"
+
+    zeek_record = {
+        "ts": 1735689600,
+        "id.orig_h": "192.168.1.10",
+        "id.resp_h": "8.8.8.8",
+        "id.orig_p": 50000,
+        "id.resp_p": 53,
+        "proto": "udp",
+    }
+
+    file_path.write_text(
+        json.dumps(zeek_record) + "\n",
+        encoding="utf-8",
+    )
+
+    connector = FileImportConnector(
+        path=file_path,
+        source_id=source["id"],
+    )
+
+    result = service.import_file(connector)
+
+    assert result.fetched == 1
+    assert result.inserted == 1
+    assert result.duplicates == 0
+
+    events, total_events = storage.events.query()
+
+    assert total_events == 1
+    assert events[0]["source_type"] == "zeek"
+    assert events[0]["event_type"] == "connection"
+    assert events[0]["source_ip"] == "192.168.1.10"
+    assert events[0]["destination_ip"] == "8.8.8.8"
+    assert events[0]["import_id"] is not None
+
+    imports, total_imports = storage.files.list_imports()
+
+    assert total_imports == 1
+    assert imports[0]["filename"] == "conn.log"
+    assert imports[0]["status"] == "parsed"
+    assert imports[0]["events_total"] == 1
+    assert imports[0]["events_new"] == 1
 
     storage.db.close_all()
