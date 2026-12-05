@@ -7,7 +7,7 @@ import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
 import orjson
@@ -354,6 +354,14 @@ class SqliteEventRepo:
                                       "GROUP BY k ORDER BY n DESC", params)
         return {r["k"]: r["n"] for r in rows}
 
+    def delete_older_than(self, days: int) -> int:
+        """Supprime les événements ingérés il y a plus de `days` jours."""
+        if days < 1:
+            raise ValueError("days doit être >= 1.")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self.db.transaction() as c:
+            return c.execute("DELETE FROM events WHERE ingested_at < ?", (cutoff,)).rowcount
+
 
 # Historique de collecte
 class SqliteRunRepo:
@@ -407,6 +415,17 @@ class SqliteRunRepo:
             d["checkpoint_after"] = loads(d["checkpoint_after"], None)
             out.append(d)
         return out, total
+
+    def delete_older_than(self, days: int) -> int:
+        """Supprime l'historique de collecte terminé depuis plus de `days` jours."""
+        if days < 1:
+            raise ValueError("days doit être >= 1.")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self.db.transaction() as c:
+            return c.execute(
+                "DELETE FROM collection_runs WHERE status != 'running' AND started_at < ?",
+                (cutoff,),
+            ).rowcount
 
 
 # Investigations (API identique à l'ancien InvestigationStore JSON)
@@ -650,3 +669,14 @@ class SqliteAuditRepo:
             d["details"] = loads(d.pop("details_json"), {})
             out.append(d)
         return out, total
+
+    def delete_older_than(self, days: int) -> int:
+        """Supprime l'historique de collecte terminé depuis plus de `days` jours."""
+        if days < 1:
+            raise ValueError("days doit être >= 1.")
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self.db.transaction() as c:
+            return c.execute(
+                "DELETE FROM collection_runs WHERE status != 'running' AND started_at < ?",
+                (cutoff,),
+            ).rowcount

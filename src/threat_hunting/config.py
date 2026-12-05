@@ -24,10 +24,11 @@ ZEEK_BIN = os.getenv("ZEEK_BIN", "")          # vide = recherche auto (PATH, /op
 ZEEK_TIMEOUT = int(os.getenv("ZEEK_TIMEOUT", "300"))
 MAX_PCAP_MB = int(os.getenv("MAX_PCAP_MB", "200"))
 
-#  LLM (optionnel : aucun agent actuel n'en a besoin) 
+#  LLM (optionnel : désactivé par défaut tant que LLM_ENABLED != true) 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or None
-if not GROQ_API_KEY:
-    logger.info("GROQ_API_KEY absente : les agents tournent en mode déterministe.")
+LLM_ENABLED = os.getenv("LLM_ENABLED", "false").lower() == "true"
+if not (GROQ_API_KEY and LLM_ENABLED):
+    logger.info("LLM externe désactivé : les agents tournent en mode déterministe.")
 LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
 
@@ -47,6 +48,9 @@ SIEM_PASSWORD = os.getenv("SIEM_PASSWORD", "")
 
 #  CTI (optionnel) 
 VIRUSTOTAL_API_KEY = os.getenv("VIRUSTOTAL_API_KEY") or None
+THREATFOX_API_KEY = os.getenv("THREATFOX_API_KEY") or None
+CTI_ENABLE_THREATFOX = os.getenv("CTI_ENABLE_THREATFOX", "false").lower() == "true"
+LOCAL_IOC_DIR = Path(os.getenv("LOCAL_IOC_DIR", DATA_DIR / "ioc_feeds"))
 
 MAX_RELATED_EVENTS = 50
 
@@ -70,3 +74,9 @@ SIEM_TIMEOUT = int(os.getenv("SIEM_TIMEOUT", "15"))
 #  API (Phase 3) 
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
 MAX_WORKERS = int(os.getenv("MAX_WORKERS", "2"))    # 4 req/min en offre gratuite
+API_KEY = os.getenv("THREATHUNT_API_KEY") or None
+
+#  Surveillance continue et rétention 
+MONITORING_ENABLED = os.getenv("MONITORING_ENABLED", "false").lower() == "true"
+MONITORING_INTERVAL_SECONDS = int(os.getenv("MONITORING_INTERVAL_SECONDS", "60"))
+RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "30"))

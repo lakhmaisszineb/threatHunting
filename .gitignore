@@ -66,3 +66,11 @@ src/threat_hunting/run_*_test.py
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Runtime data and generated files
+data/imports/
+data/runtime/
+data/database/
+*.db
+*.sqlite
+*.sqlite3

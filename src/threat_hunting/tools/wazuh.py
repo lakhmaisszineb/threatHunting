@@ -134,20 +134,55 @@ class WazuhClient:
         info = self._request("GET", "/")
         return {"cluster_name": info.get("cluster_name"), "version": (info.get("version") or {}).get("number")}
 
-    def fetch_alerts(self, limit: int = 50, min_level: int = 3, hours: int = 24) -> list[dict[str, Any]]:
-        body = {
-            "size": max(1, min(limit, 200)),
-            "sort": [{"timestamp": {"order": "desc"}}],
-            "query": {"bool": {"filter": [
-                {"range": {"rule.level": {"gte": min_level}}},
-                {"range": {"timestamp": {"gte": f"now-{max(1, hours)}h"}}},
-            ]}},
-        }
-        data = self._request("POST", f"/{self.index}/_search", json=body)
-        hits = (data.get("hits") or {}).get("hits")
-        if hits is None:
-            raise WazuhError("bad_response", "Réponse _search inattendue.")
-        return [a for a in (normalize_alert(h) for h in hits) if a]
+    def fetch_alerts(
+        self,
+        limit: int = 50,
+        min_level: int = 3,
+        hours: int = 24,
+        after_timestamp: str | None = None,
+    ) -> list[dict[str, Any]]:
+        target = max(1, min(int(limit), 2000))
+        page_size = min(target, 200)
+        filters: list[dict[str, Any]] = [
+            {"range": {"rule.level": {"gte": min_level}}},
+        ]
+        if after_timestamp:
+            filters.append({"range": {"timestamp": {"gt": after_timestamp}}})
+        else:
+            filters.append({"range": {"timestamp": {"gte": f"now-{max(1, hours)}h"}}})
+
+        results: list[dict[str, Any]] = []
+        search_after: list[Any] | None = None
+
+        while len(results) < target:
+            body: dict[str, Any] = {
+                "size": min(page_size, target - len(results)),
+                "sort": [{"timestamp": {"order": "desc"}}],
+                "query": {"bool": {"filter": filters}},
+            }
+            if search_after is not None:
+                body["search_after"] = search_after
+
+            data = self._request("POST", f"/{self.index}/_search", json=body)
+            hits = (data.get("hits") or {}).get("hits")
+            if hits is None:
+                raise WazuhError("bad_response", "Réponse _search inattendue.")
+            if not hits:
+                break
+
+            for hit in hits:
+                norm = normalize_alert(hit)
+                if norm:
+                    results.append(norm)
+
+            if len(hits) < body["size"]:
+                break
+            last_sort = hits[-1].get("sort")
+            if not last_sort:
+                break
+            search_after = last_sort
+
+        return results[:target]
 
 
 def client_from_config(cfg) -> "WazuhClient | None":

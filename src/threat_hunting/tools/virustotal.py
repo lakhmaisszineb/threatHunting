@@ -1,12 +1,13 @@
 """Client VirusTotal API v3 (IP et domaines) : timeouts, quotas, erreurs explicites."""
 
+import base64
 import time
 from typing import Any
 
 import requests
 
 BASE = "https://www.virustotal.com/api/v3"
-ENDPOINTS = {"ip": "ip_addresses", "domain": "domains"}
+ENDPOINTS = {"ip": "ip_addresses", "domain": "domains", "hash": "files", "url": "urls"}
 
 
 class VirusTotalClient:
@@ -30,8 +31,11 @@ class VirusTotalClient:
         if key in self._cache:
             return self._cache[key]
         self._throttle()
+        lookup_id = value
+        if ioc_type == "url":
+            lookup_id = base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii").rstrip("=")
         try:
-            r = self.session.get(f"{BASE}/{ENDPOINTS[ioc_type]}/{value}",
+            r = self.session.get(f"{BASE}/{ENDPOINTS[ioc_type]}/{lookup_id}",
                                  headers={"x-apikey": self._key}, timeout=self.timeout)
         except requests.Timeout:
             return {"status": "timeout"}

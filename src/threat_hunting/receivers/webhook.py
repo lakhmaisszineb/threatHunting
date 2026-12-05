@@ -22,3 +22,21 @@ def verify_webhook_signature(
     ).hexdigest()
 
     return hmac.compare_digest(expected, signature.strip())
+
+
+def verify_webhook_token(
+    authorization: str | None,
+    api_key_header: str | None,
+    expected_token: str | None,
+) -> bool:
+    """Vérifie un jeton Bearer ou X-API-Key lorsque configuré."""
+    if not expected_token:
+        return True
+    candidate = None
+    if authorization and authorization.lower().startswith("bearer "):
+        candidate = authorization[7:].strip()
+    elif api_key_header:
+        candidate = api_key_header.strip()
+    if not candidate:
+        return False
+    return hmac.compare_digest(expected_token, candidate)

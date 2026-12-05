@@ -1,6 +1,18 @@
 """Gabarits d'hypothèses pour les règles du Detection Engine (beaconing, DNS, sorties)."""
 
 EXTRA_HYPOTHESES = {
+    "possible_host_scan": {
+        "title": "L'hôte pourrait effectuer un balayage horizontal sur le réseau",
+        "description": (
+            "Une même adresse source a contacté un grand nombre d'hôtes distincts dans un court laps de temps. "
+            "Cela peut indiquer une découverte réseau ou une propagation latérale, mais aussi un outil d'inventaire."
+        ),
+        "evidence_to_collect": [
+            "La liste des hôtes et ports contactés",
+            "Le taux de réussite ou d'échec des connexions",
+            "Le rôle connu de la machine source (scanner, supervision, poste utilisateur)",
+        ],
+    },
     "possible_beaconing": {
         "title": "L'hôte pourrait communiquer périodiquement avec un serveur externe",
         "description": (

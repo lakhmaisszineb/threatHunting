@@ -8,6 +8,9 @@ ZEEK_CONN = "conn"
 ZEEK_DNS = "dns"
 ZEEK_WEIRD = "weird"
 ZEEK_HTTP = "http"
+ZEEK_SSL = "ssl"
+ZEEK_NOTICE = "notice"
+ZEEK_FILES = "files"
 
 ZEEK_KEY = "zeek"
 

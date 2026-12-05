@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from threat_hunting.agents.llm import generate_summary_note, is_llm_active
 from threat_hunting.agents.state import InvestigationState
 
 SEVERITY_ORDER = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -13,6 +14,7 @@ RECOMMENDATIONS = {
     "beaconing": "Identifier le processus à l'origine des connexions périodiques et vérifier la légitimité de la destination.",
     "dns_anomaly": "Examiner le domaine parent et les requêtes de l'hôte ; envisager un blocage DNS temporaire après validation.",
     "suspicious_outbound": "Vérifier l'autorisation du flux sortant, son contenu et la destination ; restreindre l'egress si injustifié.",
+    "ids_siem_alert": "Corréler l'alerte IDS/SIEM avec les journaux système et réseau associés avant toute remédiation.",
 }
 GENERAL_RECOMMENDATIONS = [
     "Vérifier le rôle et l'autorisation de l'hôte source.",
@@ -28,7 +30,17 @@ def _check_consistency(state: InvestigationState) -> list[dict[str, str]]:
 
     for a in analyses:
         ev = a.get("evidence", {})
-        if not ev.get("connection_count") and not ev.get("dns_event_count"):
+        has_network_ev = any(
+            ev.get(k)
+            for k in (
+                "connection_count",
+                "dns_event_count",
+                "http_event_count",
+                "ssl_event_count",
+                "notice_event_count",
+            )
+        )
+        if not has_network_ev:
             checks.append({"code": "alert_without_evidence", "level": "warning",
                            "message": f"Alerte {a.get('alert_rule')} ({a.get('source_ip')}) : aucun événement correspondant dans les données chargées."})
     if len(state.get("hypotheses", [])) != len(alerts):
@@ -96,14 +108,77 @@ def _build_conclusion(state: InvestigationState, cti: dict[str, Any]) -> tuple[s
     )
 
 
+def _categorize_findings(
+    alerts: list[dict[str, Any]],
+    analyses: list[dict[str, Any]],
+    hypotheses: list[dict[str, Any]],
+    cti: dict[str, Any],
+    checks: list[dict[str, str]],
+    limitations: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Distingue explicitement : confirmés, suspects, hypothèses non vérifiées, preuves manquantes."""
+    flagged_values = {f["value"] for f in cti.get("flagged", [])}
+    evidence_by_rule_ip = {
+        (a.get("alert_rule"), a.get("source_ip")): a.get("evidence", {})
+        for a in analyses
+    }
+
+    confirmed_findings: list[dict[str, Any]] = []
+    suspicious_observations: list[dict[str, Any]] = []
+
+    for alert in alerts:
+        ev = evidence_by_rule_ip.get((alert.get("rule"), alert.get("src_ip")), {})
+        has_network = any(
+            ev.get(k)
+            for k in ("connection_count", "dns_event_count", "http_event_count", "ssl_event_count", "notice_event_count")
+        )
+        ioc_corroborated = alert.get("src_ip") in flagged_values or alert.get("dst_ip") in flagged_values
+        entry = {
+            "rule": alert.get("rule"),
+            "behavior": alert.get("behavior"),
+            "severity": alert.get("severity", "low"),
+            "src_ip": alert.get("src_ip"),
+            "dst_ip": alert.get("dst_ip"),
+            "description": alert.get("description"),
+            "has_network_evidence": has_network,
+            "ioc_corroborated": ioc_corroborated,
+        }
+        if has_network and ioc_corroborated and alert.get("confidence") == "high":
+            confirmed_findings.append(entry)
+        else:
+            suspicious_observations.append(entry)
+
+    unverified_hypotheses = [
+        {
+            "id": h.get("id"),
+            "title": h.get("title"),
+            "rule": h.get("rule"),
+            "source_ip": h.get("source_ip"),
+            "evidence_to_collect": h.get("evidence_to_collect", []),
+        }
+        for h in hypotheses
+        if h.get("status", "open") == "open"
+    ]
+
+    missing_evidence = [c["message"] for c in checks]
+    for lim in limitations:
+        if "Aucun enrichissement CTI" in lim or "STIX" in lim:
+            missing_evidence.append(lim)
+
+    return confirmed_findings, suspicious_observations, unverified_hypotheses, missing_evidence
+
+
 def supervisor_node(state: InvestigationState) -> dict[str, Any]:
     """Vérifie la cohérence des résultats et assemble un rapport structuré."""
     alerts = state.get("alerts", [])
     iocs = state.get("ioc_findings", [])
+    hypotheses = state.get("hypotheses", [])
+    analyses = (state.get("network_analysis") or {}).get("analyses", [])
     cti = _cti_summary(iocs)
     conclusion, confidence = _build_conclusion(state, cti)
     behaviors = _group_behaviors(alerts)
     highest = max((a.get("severity", "low") for a in alerts), key=lambda s: SEVERITY_ORDER.get(s, 0), default="none")
+    checks = _check_consistency(state)
 
     limitations = ["Les comportements détectés sont des signaux qui nécessitent une validation humaine."]
     cti_statuses = cti["statuses"]
@@ -124,9 +199,21 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
         if rec and rec not in recommendations:
             recommendations.append(rec)
 
+    confirmed_findings, suspicious_observations, unverified_hypotheses, missing_evidence = _categorize_findings(
+        alerts, analyses, hypotheses, cti, checks, limitations
+    )
+
     summary = (f"{len(alerts)} alerte(s) couvrant {len(behaviors)} comportement(s) ; "
                f"sévérité maximale : {highest} ; {len(iocs)} IOC observé(s) ; "
                f"{len(state.get('mitre_mappings', []))} technique(s) ATT&CK associée(s).")
+
+    llm_brief = None
+    if is_llm_active() and alerts:
+        llm_brief = generate_summary_note(
+            "Résume de façon factuelle et prudente pour un analyste SOC (sans inventer de preuves) : "
+            f"{summary}. Comportements: {[b['behavior'] for b in behaviors]}. "
+            f"Confiance déterministe: {confidence}. Flagged CTI: {len(cti['flagged'])}."
+        )
 
     report = {
         "meta": {
@@ -135,21 +222,28 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
             "type": "investigation_report",
             "mode": state.get("mode", "proactive_hunting"),
             "source": state.get("source"),
+            "llm_assisted": bool(llm_brief),
         },
         "summary": summary,
+        "llm_analyst_note": llm_brief,
         "highest_severity": highest,
         "observed_facts": [
             state.get("normalized_data", {}).get("summary", {}),
             {"alert_count": len(alerts)},
         ],
+        "confirmed_findings": confirmed_findings,
+        "suspicious_observations": suspicious_observations,
+        "unverified_hypotheses": unverified_hypotheses,
+        "missing_evidence": missing_evidence,
+        "recommended_next_steps": recommendations,
         "suspicious_behaviors": behaviors,
         "alerts": alerts,
-        "hypotheses": state.get("hypotheses", []),
+        "hypotheses": hypotheses,
         "network_analysis": state.get("network_analysis", {}),
         "ioc_findings": iocs,
         "cti_summary": cti,
         "mitre_mappings": state.get("mitre_mappings", []),
-        "consistency_checks": _check_consistency(state),
+        "consistency_checks": checks,
         "conclusion": conclusion,
         "confidence": confidence,
         "limitations": limitations,

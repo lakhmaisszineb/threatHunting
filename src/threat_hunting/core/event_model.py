@@ -8,6 +8,7 @@ avant l'enregistrement ou l'analyse par les agents.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import uuid
 
@@ -83,7 +84,7 @@ def normalize_timestamp(value: Any) -> datetime | None:
 
 def normalize_port(value: Any, field_name: str) -> int | None:
     """Valide un port réseau."""
-    if value is None or value == "":
+    if value is None or value == "" or value == "-":
         return None
 
     if isinstance(value, bool):
@@ -98,6 +99,32 @@ def normalize_port(value: Any, field_name: str) -> int | None:
         raise ValueError(f"{field_name} doit être compris entre 0 et 65535.")
 
     return port
+
+
+def normalize_ip(value: Any, field_name: str) -> str | None:
+    """Valide et normalise une adresse IPv4 ou IPv6."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} doit être une adresse IP valide.")
+    text = value.strip()
+    if not text or text == "-":
+        return None
+    # Retire un éventuel identifiant de zone IPv6 (%eth0) si présent? Non, garder strict ip_address
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError as exc:
+        raise ValueError(f"{field_name} invalide : {value}") from exc
+
+
+def normalize_protocol(value: Any) -> str | None:
+    """Normalise le nom d'un protocole réseau."""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not text or text == "-":
+        return None
+    return text
 
 
 def _canonical_json(value: Any) -> str:
@@ -156,12 +183,17 @@ class NormalizedEvent:
         if self.severity not in VALID_SEVERITIES:
             self.severity = "unknown"
 
+        self.source_ip = normalize_ip(self.source_ip, "source_ip")
+        self.destination_ip = normalize_ip(
+            self.destination_ip, "destination_ip"
+        )
         self.source_port = normalize_port(
             self.source_port, "source_port"
         )
         self.destination_port = normalize_port(
             self.destination_port, "destination_port"
         )
+        self.protocol = normalize_protocol(self.protocol)
 
         if not isinstance(self.normalized_fields, dict):
             raise ValueError("normalized_fields doit être un dictionnaire.")

@@ -41,10 +41,10 @@ def _scan_scope(src_ip: str | None, zeek: dict[str, list[dict[str, Any]]]) -> st
 def _candidates(alert: dict[str, Any], zeek: dict[str, Any]) -> list[tuple[str, str, str]]:
     """[(technique_id, plafond de confiance, justification)] selon le comportement observé."""
     rule, ev = alert.get("rule"), alert.get("evidence", {})
-    if rule == "possible_port_scan":
+    if rule in ("possible_port_scan", "possible_host_scan"):
         if _scan_scope(alert.get("src_ip"), zeek) == "external":
-            return [("T1595", "medium", "Une source contacte de nombreux ports de destinations externes : compatible avec un scan actif.")]
-        return [("T1046", "medium", "Une source contacte de nombreux ports de destinations internes : compatible avec une découverte de services.")]
+            return [("T1595", "medium", "Une source contacte de nombreuses cibles ou ports externes : compatible avec un scan actif.")]
+        return [("T1046", "medium", "Une source contacte de nombreuses cibles ou ports internes : compatible avec une découverte de services.")]
     if rule == "possible_beaconing":
         return [("T1071", "low", "Connexions régulières vers une destination externe, compatibles avec un canal de commande ; le protocole applicatif n'est pas établi.")]
     if rule == "possible_dns_tunneling":
@@ -82,7 +82,9 @@ def mitre_mapping_agent(state: InvestigationState) -> dict[str, Any]:
                 "technique_name": entry["name"] if entry else None,
                 "tactics": entry["tactics"] if entry else [],
                 "tactic": ", ".join(entry["tactics"]) if entry else None,
+                "description": entry.get("description") if entry else None,
                 "url": entry["url"] if entry else None,
+                "references": entry.get("references", []) if entry else [],
                 "attack_data": "verified" if entry else "stix_unavailable",
                 "justification": why,
                 "source_rule": alert.get("rule"),

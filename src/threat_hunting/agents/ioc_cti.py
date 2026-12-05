@@ -1,11 +1,25 @@
-"""Extraction d'IOC et enrichissement CTI (VirusTotal si configuré, sinon statut explicite)."""
+"""Extraction d'IOC (IP, domaines, URL, empreintes) et enrichissement CTI (local + VirusTotal/ThreatFox optionnels)."""
 
 import ipaddress
+import re
 from typing import Any
 
 from threat_hunting import config
 from threat_hunting.agents.state import InvestigationState
-from threat_hunting.core.constants import FIELD_DST_IP, FIELD_SRC_IP, ZEEK_CONN, ZEEK_DNS, ZEEK_KEY
+from threat_hunting.core.constants import (
+    FIELD_DST_IP,
+    FIELD_SRC_IP,
+    ZEEK_CONN,
+    ZEEK_DNS,
+    ZEEK_FILES,
+    ZEEK_HTTP,
+    ZEEK_KEY,
+    ZEEK_SSL,
+)
+from threat_hunting.tools.local_ioc import LocalIOCFeedStore
+
+HASH_RE = re.compile(r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$")
+URL_RE = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
 
 
 def _is_ip(value: Any) -> bool:
@@ -23,6 +37,10 @@ def _is_global_ip(value: str) -> bool:
     return ipaddress.ip_address(value).is_global
 
 
+def _is_hash(value: Any) -> bool:
+    return isinstance(value, str) and bool(HASH_RE.fullmatch(value.strip()))
+
+
 def _add_ioc(
     findings: dict[tuple[str, str], dict[str, Any]],
     value: Any,
@@ -31,14 +49,15 @@ def _add_ioc(
     source_ip: str | None = None,
 ) -> None:
     """Ajoute un IOC en regroupant ses différentes références de preuve."""
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value.strip():
         return
-    key = (ioc_type, value)
+    clean = value.strip()
+    key = (ioc_type, clean)
     finding = findings.setdefault(
         key,
         {
             "type": ioc_type,
-            "value": value,
+            "value": clean,
             "observed": True,
             "cti_status": "not_checked",
             "cti_sources": [],
@@ -52,12 +71,47 @@ def _add_ioc(
         finding["related_source_ips"].append(source_ip)
 
 
+class _CompositeProvider:
+    """Chaîne optionnelle de fournisseurs CTI externes (VirusTotal / ThreatFox)."""
+
+    def __init__(self, providers: list[Any]):
+        self.providers = providers
+
+    def lookup(self, ioc_type: str, value: str) -> dict[str, Any]:
+        last: dict[str, Any] = {"status": "not_found"}
+        for prov in self.providers:
+            res = prov.lookup(ioc_type, value)
+            if res.get("status") == "enriched":
+                return res
+            if res.get("status") in ("rate_limited", "auth_error"):
+                return res
+            last = res
+        return last
+
+
 def _default_provider():
-    """Fournisseur CTI configuré, ou None (fonctionnement hors ligne)."""
+    """Fournisseur CTI externe configuré, ou None (fonctionnement hors ligne)."""
+    providers: list[Any] = []
     if config.VIRUSTOTAL_API_KEY:
         from threat_hunting.tools.virustotal import VirusTotalClient
-        return VirusTotalClient(config.VIRUSTOTAL_API_KEY, config.CTI_TIMEOUT, config.VT_MIN_INTERVAL)
-    return None
+        providers.append(
+            VirusTotalClient(config.VIRUSTOTAL_API_KEY, config.CTI_TIMEOUT, config.VT_MIN_INTERVAL)
+        )
+    if config.CTI_ENABLE_THREATFOX or config.THREATFOX_API_KEY:
+        from threat_hunting.tools.threatfox import ThreatFoxClient
+        providers.append(
+            ThreatFoxClient(config.THREATFOX_API_KEY, config.CTI_TIMEOUT)
+        )
+    if not providers:
+        return None
+    return providers[0] if len(providers) == 1 else _CompositeProvider(providers)
+
+
+def _local_store() -> LocalIOCFeedStore | None:
+    try:
+        return LocalIOCFeedStore(config.LOCAL_IOC_DIR)
+    except OSError:
+        return None
 
 
 def _priority(finding: dict[str, Any], alerts: list[dict[str, Any]]) -> int:
@@ -70,13 +124,28 @@ def _priority(finding: dict[str, Any], alerts: list[dict[str, Any]]) -> int:
     return 1
 
 
-def _enrich(findings: list[dict[str, Any]], alerts: list[dict[str, Any]], provider) -> dict[str, int]:
-    """Enrichit en place. Respecte CTI_MAX_LOOKUPS et s'arrête si quota/authentification en échec."""
+def _enrich(
+    findings: list[dict[str, Any]],
+    alerts: list[dict[str, Any]],
+    provider,
+    local_store: LocalIOCFeedStore | None = None,
+) -> dict[str, int]:
+    """Enrichit en place : flux locaux hors ligne puis fournisseur externe optionnel."""
     counts: dict[str, int] = {}
     budget = config.CTI_MAX_LOOKUPS
     halted: str | None = None
 
     for f in sorted(findings, key=lambda x: _priority(x, alerts)):
+        if local_store is not None:
+            local_res = local_store.lookup(f["type"], f["value"])
+            if local_res.get("status") == "enriched":
+                f["cti_status"] = "enriched"
+                f["cti_sources"].append(local_res["provider"])
+                f["cti"] = {k: local_res[k] for k in ("verdict", "stats", "reputation", "country", "owner")}
+                f["confidence"] = "medium" if local_res["verdict"] in ("malicious", "suspicious") else "low"
+                counts[f["cti_status"]] = counts.get(f["cti_status"], 0) + 1
+                continue
+
         if f["type"] == "ip" and not _is_global_ip(f["value"]):
             f["cti_status"] = "skipped_private"
         elif provider is None:
@@ -100,9 +169,10 @@ def _enrich(findings: list[dict[str, Any]], alerts: list[dict[str, Any]], provid
 
 
 def ioc_cti_agent(state: InvestigationState) -> dict[str, Any]:
-    """Extrait les IOC observés puis les enrichit si une source CTI est configurée."""
+    """Extrait les IOC observés (IP, domaines, URL, empreintes) puis les enrichit."""
     findings: dict[tuple[str, str], dict[str, Any]] = {}
-    zeek = state.get("normalized_data", {}).get(ZEEK_KEY, {})
+    normalized_data = state.get("normalized_data", {})
+    zeek = normalized_data.get(ZEEK_KEY, {})
 
     for event_index, event in enumerate(zeek.get(ZEEK_CONN, [])):
         source_ip = event.get(FIELD_SRC_IP)
@@ -119,8 +189,42 @@ def ioc_cti_agent(state: InvestigationState) -> dict[str, Any]:
                 if isinstance(item, str) and not _is_ip(item):
                     _add_ioc(findings, item, "domain", f"zeek.dns[{event_index}].{field}", source_ip=source_ip)
 
+    for event_index, event in enumerate(zeek.get(ZEEK_HTTP, [])):
+        source_ip = event.get(FIELD_SRC_IP)
+        host = event.get("host")
+        uri = event.get("uri")
+        if isinstance(host, str) and host and not _is_ip(host):
+            _add_ioc(findings, host, "domain", f"zeek.http[{event_index}].host", source_ip=source_ip)
+        if isinstance(host, str) and isinstance(uri, str) and uri.startswith("/"):
+            _add_ioc(findings, f"http://{host}{uri}", "url", f"zeek.http[{event_index}].url", source_ip=source_ip)
+        for hash_key in ("md5", "sha1", "sha256"):
+            if _is_hash(event.get(hash_key)):
+                _add_ioc(findings, event[hash_key], "hash", f"zeek.http[{event_index}].{hash_key}", source_ip=source_ip)
+
+    for event_index, event in enumerate(zeek.get(ZEEK_SSL, [])):
+        source_ip = event.get(FIELD_SRC_IP)
+        sni = event.get("server_name")
+        if isinstance(sni, str) and sni and not _is_ip(sni):
+            _add_ioc(findings, sni, "domain", f"zeek.ssl[{event_index}].server_name", source_ip=source_ip)
+
+    for event_index, event in enumerate(zeek.get(ZEEK_FILES, [])):
+        source_ip = event.get(FIELD_SRC_IP)
+        for hash_key in ("md5", "sha1", "sha256"):
+            if _is_hash(event.get(hash_key)):
+                _add_ioc(findings, event[hash_key], "hash", f"zeek.files[{event_index}].{hash_key}", source_ip=source_ip)
+
+    # Extraire également les IOC présents dans les alertes (IP, URL, hashes)
+    for alert_index, alert in enumerate(state.get("alerts", [])):
+        src_ip = alert.get("src_ip")
+        for key in ("src_ip", "dst_ip"):
+            if _is_ip(alert.get(key)):
+                _add_ioc(findings, alert[key], "ip", f"alerts[{alert_index}].{key}", source_ip=src_ip)
+        desc = str(alert.get("description") or "")
+        for url in URL_RE.findall(desc):
+            _add_ioc(findings, url, "url", f"alerts[{alert_index}].description", source_ip=src_ip)
+
     ioc_findings = list(findings.values())
-    counts = _enrich(ioc_findings, state.get("alerts", []), _default_provider())
+    counts = _enrich(ioc_findings, state.get("alerts", []), _default_provider(), _local_store())
     return {
         "ioc_findings": ioc_findings,
         "current_step": "ioc_cti_completed",

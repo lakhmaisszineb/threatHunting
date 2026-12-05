@@ -6,11 +6,12 @@ from .syslog import (
     SyslogReceiverManager,
     parse_syslog_message,
 )
-from .webhook import verify_webhook_signature
+from .webhook import verify_webhook_signature, verify_webhook_token
 
 __all__ = [
     "SyslogReceiver",
     "SyslogReceiverManager",
     "parse_syslog_message",
     "verify_webhook_signature",
+    "verify_webhook_token",
 ]

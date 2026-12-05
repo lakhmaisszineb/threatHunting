@@ -26,6 +26,19 @@ class Storage:
     audit: SqliteAuditRepo
     files: SqliteFileRepo
 
+    def cleanup_old_data(self, retention_days: int = 30) -> dict[str, int]:
+        """Applique la politique de rétention sur les événements et l'historique de collecte."""
+        events_deleted = self.events.delete_older_than(retention_days)
+        runs_deleted = self.runs.delete_older_than(retention_days)
+        self.audit.record(
+            "system",
+            "retention_cleanup",
+            "storage",
+            None,
+            {"retention_days": retention_days, "events_deleted": events_deleted, "runs_deleted": runs_deleted},
+        )
+        return {"events_deleted": events_deleted, "runs_deleted": runs_deleted}
+
 
 def open_storage(data_dir: str | Path, db_path: str | Path | None = None, import_legacy: bool = True) -> Storage:
     """Ouvre (et migre) la base ; importe une fois les anciens JSON de <data_dir>/investigations."""

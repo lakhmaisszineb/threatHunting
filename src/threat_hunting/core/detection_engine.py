@@ -11,9 +11,22 @@ import logging
 import math
 import statistics
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from typing import Any
 
-from .constants import FIELD_DST_IP, FIELD_DST_PORT, FIELD_SRC_IP, ZEEK_CONN, ZEEK_DNS, ZEEK_KEY
+from .constants import (
+    FIELD_DST_IP,
+    FIELD_DST_PORT,
+    FIELD_SRC_IP,
+    ZEEK_CONN,
+    ZEEK_DNS,
+    ZEEK_FILES,
+    ZEEK_HTTP,
+    ZEEK_KEY,
+    ZEEK_NOTICE,
+    ZEEK_SSL,
+    ZEEK_WEIRD,
+)
 from .detector import SimpleRuleDetector
 
 logger = logging.getLogger(__name__)
@@ -39,14 +52,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
 BASE_META = {
     "possible_port_scan": {
         "behavior": "port_scanning",
-        "criteria": "Nombre de ports de destination distincts par source >= seuil.",
-        "limitations": ["Les ports sont comptés toutes destinations confondues, sans fenêtre temporelle.",
-                        "Un outil d'administration ou un scan autorisé produit le même signal."],
+        "criteria": "Nombre de ports de destination distincts par source dans la fenêtre >= seuil.",
+        "limitations": ["Un outil d'administration ou un scan autorisé produit le même signal."],
+    },
+    "possible_host_scan": {
+        "behavior": "port_scanning",
+        "criteria": "Nombre d'hôtes de destination distincts par source dans la fenêtre >= seuil.",
+        "limitations": ["Un outil d'inventaire réseau ou supervision produit le même signal."],
     },
     "connection_burst": {
         "behavior": "port_scanning",
-        "criteria": "Nombre total de connexions par source >= seuil.",
-        "limitations": ["Volume global sans fenêtre temporelle ; serveurs et proxys légitimes très actifs."],
+        "criteria": "Nombre de connexions par source dans la fenêtre >= seuil.",
+        "limitations": ["Serveurs et proxys légitimes très actifs peuvent dépasser le seuil."],
     },
     "high_failed_connections": {
         "behavior": "port_scanning",
@@ -90,10 +107,143 @@ def split_domain(query: str) -> tuple[str, str]:
     return ".".join(labels[:-keep]), ".".join(labels[-keep:])
 
 
+def _iso_to_epoch(ts: Any) -> float | None:
+    if ts is None:
+        return None
+    if isinstance(ts, (int, float)):
+        return float(ts)
+    if isinstance(ts, str):
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def normalized_events_to_zeek_data(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Adapte une liste d'événements normalisés SQLite au format consommé par DetectionEngine et les agents."""
+    zeek: dict[str, list[dict[str, Any]]] = {
+        ZEEK_CONN: [],
+        ZEEK_DNS: [],
+        ZEEK_WEIRD: [],
+        ZEEK_HTTP: [],
+        ZEEK_SSL: [],
+        ZEEK_NOTICE: [],
+        ZEEK_FILES: [],
+    }
+    src_ips: set[str] = set()
+    dst_ips: set[str] = set()
+
+    for ev in events:
+        raw = ev.get("raw_event") if isinstance(ev.get("raw_event"), dict) else {}
+        nf = ev.get("normalized_fields") if isinstance(ev.get("normalized_fields"), dict) else {}
+        ts_val = raw.get("ts") if raw.get("ts") is not None else _iso_to_epoch(ev.get("timestamp"))
+        sip = ev.get("source_ip")
+        dip = ev.get("destination_ip")
+        if sip:
+            src_ips.add(sip)
+        if dip:
+            dst_ips.add(dip)
+
+        base: dict[str, Any] = {
+            **nf,
+            **raw,
+            "event_id": ev.get("id") or ev.get("event_id"),
+            "fingerprint": ev.get("fingerprint"),
+            "source_type": ev.get("source_type"),
+            "event_type": ev.get("event_type"),
+            "ts": ts_val,
+            "timestamp": ev.get("timestamp"),
+            FIELD_SRC_IP: sip,
+            FIELD_DST_IP: dip,
+            "id.orig_p": ev.get("source_port"),
+            FIELD_DST_PORT: ev.get("destination_port"),
+            "proto": ev.get("protocol"),
+            "host": ev.get("hostname") or raw.get("host"),
+        }
+
+        ev_type = str(ev.get("event_type") or "").lower()
+        if ev_type in ("dns",) or "query" in raw:
+            if not base.get("query") and ev.get("description") and "." in str(ev.get("description")):
+                base["query"] = ev.get("description")
+            zeek[ZEEK_DNS].append(base)
+        elif ev_type == "weird":
+            zeek[ZEEK_WEIRD].append(base)
+        elif ev_type == "http":
+            zeek[ZEEK_HTTP].append(base)
+        elif ev_type in ("ssl", "tls"):
+            zeek[ZEEK_SSL].append(base)
+        elif ev_type == "notice":
+            zeek[ZEEK_NOTICE].append(base)
+        elif ev_type in ("file", "fileinfo"):
+            zeek[ZEEK_FILES].append(base)
+        elif sip or dip:
+            zeek[ZEEK_CONN].append(base)
+
+    return {
+        "source": "stored_events",
+        ZEEK_KEY: zeek,
+        "events": events,
+        "scapy": None,
+        "summary": {
+            "total_events": len(events),
+            "total_connections": len(zeek[ZEEK_CONN]),
+            "unique_src_ips": len(src_ips),
+            "unique_dst_ips": len(dst_ips),
+        },
+    }
+
+
 class DetectionEngine:
     def __init__(self, config: dict[str, Any] | None = None):
         self.config = {**DEFAULT_CONFIG, **(config or {})}
         self.base = SimpleRuleDetector(self.config)
+
+    def detect_stored_events(
+        self,
+        events: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Convertit des événements normalisés stockés, lance les règles déterministes et remonte les alertes IDS/SIEM."""
+        normalized_data = normalized_events_to_zeek_data(events)
+        alerts = self.detect(normalized_data)
+
+        # Remonter les alertes natives à sévérité élevée/critique issues de Suricata/Wazuh
+        for ev in events:
+            sev = str(ev.get("severity") or "").lower()
+            src_type = str(ev.get("source_type") or "").lower()
+            ev_type = str(ev.get("event_type") or "").lower()
+            if ev_type == "alert" and src_type in ("suricata", "wazuh") and sev in ("medium", "high", "critical"):
+                nf = ev.get("normalized_fields") if isinstance(ev.get("normalized_fields"), dict) else {}
+                rule_name = str(nf.get("rule") or f"{src_type}_alert")
+                score = 0.85 if sev == "critical" else 0.75 if sev == "high" else 0.6
+                alerts.append({
+                    "rule": rule_name,
+                    "behavior": nf.get("behavior") or "ids_siem_alert",
+                    "severity": sev,
+                    "confidence": "medium" if sev in ("high", "critical") else "low",
+                    "score": score,
+                    "src_ip": ev.get("source_ip"),
+                    "dst_ip": ev.get("destination_ip"),
+                    "timestamp": ev.get("timestamp"),
+                    "description": ev.get("description") or f"Alerte {src_type} ({sev})",
+                    "criteria": f"Événement {src_type} de type alert avec sévérité {sev}.",
+                    "evidence": {
+                        "event_id": ev.get("id") or ev.get("event_id"),
+                        "fingerprint": ev.get("fingerprint"),
+                        "dst_port": ev.get("destination_port"),
+                        "proto": ev.get("protocol"),
+                        "source_type": src_type,
+                    },
+                    "limitations": [
+                        f"Alerte issue de {src_type} : nécessite une corrélation avec la télémétrie réseau."
+                    ],
+                })
+
+        alerts.sort(key=lambda a: a.get("score", 0), reverse=True)
+        return normalized_data, alerts
 
     def detect(self, normalized_data: dict[str, Any]) -> list[dict[str, Any]]:
         zeek = normalized_data.get(ZEEK_KEY, {})

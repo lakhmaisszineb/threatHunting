@@ -1,7 +1,9 @@
 """Connecteur de collecte des événements depuis Splunk."""
 
+import json
+import os
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 import requests
 
@@ -35,6 +37,26 @@ class SplunkConnector:
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
         })
+
+    @classmethod
+    def from_source(cls, source: Mapping[str, Any]) -> "SplunkConnector":
+        """Construit un connecteur depuis une source SQLite (token lu depuis os.environ)."""
+        cfg = source.get("config") or {}
+        base_url = str(cfg.get("base_url") or cfg.get("url") or "").strip()
+        token_env = cfg.get("token_env") or "SPLUNK_TOKEN"
+        token = os.getenv(str(token_env), "").strip()
+        if not base_url or not token:
+            raise ConnectorError(
+                cls.name,
+                f"Configuration Splunk incomplète (url et variable d'environnement '{token_env}' requis).",
+            )
+        return cls(
+            base_url=base_url,
+            token=token,
+            source_id=str(source.get("id") or "splunk-default"),
+            verify_ssl=bool(cfg.get("verify_ssl", cfg.get("verify_tls", True))),
+            timeout=int(cfg.get("timeout", 30)),
+        )
 
     def _request(self, query: str, **params):
         url = f"{self.base_url}/services/search/jobs/export"
@@ -190,6 +212,9 @@ class SplunkConnector:
                 "Impossible de lire les résultats JSON de Splunk.",
             ) from exc
 
+        timestamps = [r.get("timestamp") for r in records if r.get("timestamp")]
+        latest_ts = max(timestamps) if timestamps else earliest_time
+
         return ConnectorBatch(
             source_id=self.source_id,
             source_type="splunk",
@@ -200,5 +225,6 @@ class SplunkConnector:
                 "earliest_time": earliest_time,
                 "latest_time": latest_time,
                 "record_count": len(records),
+                "latest_timestamp": latest_ts,
             },
         )

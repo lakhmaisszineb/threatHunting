@@ -118,3 +118,119 @@ def test_duplicate_parser_name_is_rejected():
 
     with pytest.raises(ValueError):
         registry.register(create_default_registry()._parsers[0])
+
+
+
+@pytest.mark.parametrize(
+    "filename, record, expected_type",
+    [
+        (
+            "http.log",
+            {
+                "ts": 1735689600,
+                "id.orig_h": "192.168.1.10",
+                "id.resp_h": "192.168.1.20",
+                "id.orig_p": 51000,
+                "id.resp_p": 80,
+                "proto": "tcp",
+                "method": "GET",
+                "host": "example.test",
+                "uri": "/login",
+                "status_code": 200,
+            },
+            "http",
+        ),
+        (
+            "ssl.log",
+            {
+                "ts": 1735689600,
+                "id.orig_h": "192.168.1.10",
+                "id.resp_h": "192.168.1.20",
+                "id.orig_p": 51000,
+                "id.resp_p": 443,
+                "proto": "tcp",
+                "server_name": "example.test",
+                "version": "TLSv13",
+                "cipher": "TLS_AES_128_GCM_SHA256",
+            },
+            "ssl",
+        ),
+        (
+            "notice.log",
+            {
+                "ts": 1735689600,
+                "note": "Scan::Port_Scan",
+                "msg": "Possible port scan detected",
+                "src": "192.168.1.10",
+                "dst": "192.168.1.20",
+                "p": 443,
+            },
+            "notice",
+        ),
+        (
+            "files.log",
+            {
+                "ts": 1735689600,
+                "fuid": "Fabc123",
+                "mime_type": "application/pdf",
+                "filename": "report.pdf",
+                "seen_bytes": 2048,
+            },
+            "file",
+        ),
+    ],
+)
+def test_detect_and_parse_additional_zeek_logs(
+    tmp_path,
+    filename,
+    record,
+    expected_type,
+):
+    path = tmp_path / filename
+    write_jsonl(path, record)
+
+    registry = create_default_registry()
+    parser = registry.detect(path)
+
+    assert parser.name == "zeek_jsonl"
+
+    events = list(
+        registry.parse_file(
+            path,
+            source_id="zeek-sensor-1",
+            import_id="import-zeek-1",
+        )
+    )
+
+    assert len(events) == 1
+
+    event = events[0]
+
+    assert event.source_type == "zeek"
+    assert event.event_type == expected_type
+    assert event.source_id == "zeek-sensor-1"
+    assert event.import_id == "import-zeek-1"
+    assert event.raw_event == record
+    assert event.timestamp is not None
+
+    if filename == "http.log":
+        assert event.source_ip == "192.168.1.10"
+        assert event.destination_ip == "192.168.1.20"
+        assert event.destination_port == 80
+        assert "GET" in event.description
+        assert event.normalized_fields["status_code"] == 200
+
+    elif filename == "ssl.log":
+        assert event.destination_port == 443
+        assert event.hostname == "example.test"
+        assert event.normalized_fields["version"] == "TLSv13"
+
+    elif filename == "notice.log":
+        assert event.source_ip == "192.168.1.10"
+        assert event.destination_ip == "192.168.1.20"
+        assert event.description == "Possible port scan detected"
+
+    elif filename == "files.log":
+        assert event.description == "report.pdf"
+        assert event.source_ip is None
+        assert event.normalized_fields["mime_type"] == "application/pdf"

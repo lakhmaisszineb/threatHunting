@@ -14,7 +14,7 @@ from threat_hunting.core.event_model import NormalizedEvent
 
 PRI_PATTERN = re.compile(r"^<(\d{1,3})>")
 RFC5424_PATTERN = re.compile(
-    r"^<\d+>1\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$"
+    r"^<\d+>1\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(?:-|(\[.*?\](?:\[.*?\])*))(?:\s+(.*))?$"
 )
 RFC3164_PATTERN = re.compile(
     r"^(?:<\d+>)?([A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})"
@@ -57,14 +57,19 @@ def parse_syslog_message(
     )
 
     hostname = None
+    app_name = None
+    procid = None
+    msgid = None
+    structured_data = None
     timestamp = datetime.now(timezone.utc)
 
     rfc5424 = RFC5424_PATTERN.match(message)
 
     if rfc5424:
-        timestamp_text, hostname, app_name, procid, msgid, content = (
+        timestamp_text, hostname, app_name, procid, msgid, structured_data, content = (
             rfc5424.groups()
         )
+        content = content or ""
 
         if timestamp_text != "-":
             try:
@@ -98,6 +103,19 @@ def parse_syslog_message(
         else:
             content = message
 
+    normalized_fields: dict[str, Any] = {
+        "priority": priority,
+        "facility": priority // 8 if priority is not None else None,
+    }
+    if app_name and app_name != "-":
+        normalized_fields["app_name"] = app_name
+    if procid and procid != "-":
+        normalized_fields["procid"] = procid
+    if msgid and msgid != "-":
+        normalized_fields["msgid"] = msgid
+    if structured_data:
+        normalized_fields["structured_data"] = structured_data
+
     event = NormalizedEvent(
         source_type="syslog",
         event_type="syslog_message",
@@ -107,10 +125,7 @@ def parse_syslog_message(
         hostname=hostname if hostname != "-" else None,
         description=content,
         raw_event=message,
-        normalized_fields={
-            "priority": priority,
-            "facility": priority // 8 if priority is not None else None,
-        },
+        normalized_fields=normalized_fields,
     )
 
     return event.to_dict()
