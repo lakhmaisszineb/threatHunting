@@ -333,3 +333,64 @@ def test_legacy_import_without_directory(tmp_path):
     s = open_storage(tmp_path)
     assert s.investigations.list() == []
     s.db.close_all()
+
+
+def test_syslog_udp_duplicate_endpoint_is_rejected(st):
+    first = st.sources.create("UDP Principal", "syslog", {"protocol": "udp", "port": 5514})
+    assert first["config"]["host"] == "127.0.0.1"
+
+    with pytest.raises(ValueError, match="UDP Principal"):
+        st.sources.create("UDP Doublon", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+
+
+def test_syslog_tcp_duplicate_endpoint_is_rejected(st):
+    st.sources.create("TCP Principal", "syslog", {"protocol": "tcp", "host": "127.0.0.1", "port": 5514})
+
+    with pytest.raises(ValueError, match="TCP Principal"):
+        st.sources.create("TCP Doublon", "syslog", {"protocol": "tcp", "host": "127.0.0.1", "port": 5514})
+
+
+def test_syslog_tcp_udp_same_port_is_allowed(st):
+    tcp = st.sources.create("TCP 5514", "syslog", {"protocol": "tcp", "host": "127.0.0.1", "port": 5514})
+    udp = st.sources.create("UDP 5514", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+    assert tcp["id"] != udp["id"]
+
+
+def test_syslog_different_hosts_same_port_are_allowed(st):
+    first = st.sources.create("Host Loopback", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+    second = st.sources.create("Host LAN", "syslog", {"protocol": "udp", "host": "192.168.1.10", "port": 5514})
+    assert first["config"]["host"] == "127.0.0.1"
+    assert second["config"]["host"] == "192.168.1.10"
+
+
+def test_syslog_wildcard_and_specific_host_conflict(st):
+    wildcard = st.sources.create("Wildcard UDP", "syslog", {"protocol": "udp", "host": "0.0.0.0", "port": 5514})
+    assert wildcard["config"]["host"] == "0.0.0.0"
+
+    with pytest.raises(ValueError, match="Wildcard UDP"):
+        st.sources.create("UDP Spécifique", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+
+
+def test_refused_syslog_creation_is_not_persisted(st):
+    st.sources.create("UDP Existant", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+    before = len(st.sources.list())
+
+    with pytest.raises(ValueError):
+        st.sources.create("UDP Rejetée", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+
+    after = len(st.sources.list())
+    assert after == before
+    assert st.sources.get(next(s["id"] for s in st.sources.list() if s["name"] == "UDP Existant")) is not None
+    assert all(s["name"] != "UDP Rejetée" for s in st.sources.list())
+
+
+def test_syslog_update_cannot_move_to_existing_endpoint(st):
+    first = st.sources.create("UDP Un", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+    second = st.sources.create("UDP Deux", "syslog", {"protocol": "udp", "host": "127.0.0.1", "port": 5515})
+
+    with pytest.raises(ValueError, match="UDP Un"):
+        st.sources.update(second["id"], config={"protocol": "udp", "host": "127.0.0.1", "port": 5514})
+
+    unchanged = st.sources.get(second["id"])
+    assert unchanged["config"] == second["config"]
+    assert first["id"] != unchanged["id"]

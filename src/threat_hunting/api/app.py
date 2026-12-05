@@ -504,6 +504,9 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         except OSError as exc:
+            if "source" in locals():
+                await receiver_manager.stop_source(source["id"])
+                event_storage.sources.delete(source["id"])
             raise HTTPException(409, f"Impossible de démarrer Syslog : {exc}") from None
 
     @app.get("/api/sources", dependencies=[Depends(require_api_key)])
@@ -528,9 +531,12 @@ def create_app(
         updates = body.model_dump(exclude_unset=True)
 
         try:
-            await receiver_manager.stop_source(source_id)
-
             source = event_storage.sources.update(source_id, **updates)
+
+            if source is None:
+                raise HTTPException(404, "Source introuvable.")
+
+            await receiver_manager.stop_source(source_id)
 
             if source["type"] == "syslog" and source["enabled"]:
                 await receiver_manager.start_source(source)
@@ -540,6 +546,15 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         except OSError as exc:
+            await receiver_manager.stop_source(source_id)
+            event_storage.sources.update(
+                source_id,
+                name=current["name"],
+                config=current["config"],
+                enabled=current["enabled"],
+            )
+            if current["type"] == "syslog" and current["enabled"]:
+                await receiver_manager.start_source(current)
             raise HTTPException(409, f"Impossible de redémarrer Syslog : {exc}") from None
 
     @app.delete("/api/sources/{source_id}", status_code=204, dependencies=[Depends(require_api_key)])

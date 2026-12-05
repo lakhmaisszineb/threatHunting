@@ -74,3 +74,9 @@ data/database/
 *.db
 *.sqlite
 *.sqlite3
+# Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3

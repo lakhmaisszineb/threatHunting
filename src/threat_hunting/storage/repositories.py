@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 import sqlite3
 import uuid
@@ -94,8 +95,13 @@ class SqliteSourceRepo:
             raise ValueError("name et type sont obligatoires.")
         config = dict(config or {})
         reject_inline_secrets(config)
+        if type == "syslog":
+            config = normalize_syslog_config(config)
+
         sid, ts = uuid.uuid4().hex[:12], now_iso()
         with self.db.transaction() as c:
+            if type == "syslog" and enabled:
+                self._validate_syslog_endpoint(c, name, config, exclude_id=None)
             try:
                 c.execute("INSERT INTO sources(id,name,type,config_json,enabled,status,created_at,updated_at) "
                           "VALUES (?,?,?,?,?,?,?,?)",
@@ -112,25 +118,61 @@ class SqliteSourceRepo:
         sql = "SELECT * FROM sources" + (" WHERE enabled=1" if enabled_only else "") + " ORDER BY name"
         return [self._row(r) for r in self.db.read().execute(sql)]
 
+    def _validate_syslog_endpoint(self, c: sqlite3.Connection, name: str, config: Mapping[str, Any], exclude_id: str | None) -> None:
+        endpoint = normalize_syslog_config(config)
+        for row in c.execute("SELECT id,name,type,config_json,enabled FROM sources"):
+            if not bool(row["enabled"]) or row["type"] != "syslog" or row["id"] == exclude_id:
+                continue
+            existing_config = normalize_syslog_config(loads(row["config_json"], {}))
+            if syslog_endpoints_conflict(endpoint, existing_config):
+                raise ValueError(
+                    f"Endpoint Syslog {endpoint['protocol'].upper()} "
+                    f"{endpoint['host']}:{endpoint['port']} déjà utilisé par la source '{row['name']}'."
+                )
+
     def update(self, source_id: str, **fields: Any) -> dict | None:
         allowed = {"name", "config", "enabled"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Champs non modifiables : {', '.join(sorted(unknown))}")
-        sets, params = [], []
-        if "name" in fields:
-            sets.append("name=?"); params.append(str(fields["name"]).strip())
-        if "config" in fields:
-            reject_inline_secrets(fields["config"])
-            sets.append("config_json=?"); params.append(dumps(dict(fields["config"])))
-        if "enabled" in fields:
-            sets.append("enabled=?"); params.append(int(bool(fields["enabled"])))
-            sets.append("status=CASE WHEN ?=0 THEN 'disabled' WHEN status='disabled' THEN 'unknown' ELSE status END")
-            params.append(int(bool(fields["enabled"])))
-        if not sets:
-            return self.get(source_id)
-        sets.append("updated_at=?"); params.append(now_iso())
+
         with self.db.transaction() as c:
+            row = c.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+            if row is None:
+                return None
+
+            current = self._row(row)
+            name = str(fields.get("name", current["name"])).strip()
+            if not name:
+                raise ValueError("Le nom de la source est obligatoire.")
+
+            config = dict(fields["config"]) if "config" in fields else dict(current["config"])
+            enabled = bool(fields["enabled"]) if "enabled" in fields else bool(current["enabled"])
+
+            reject_inline_secrets(config)
+            if current["type"] == "syslog":
+                config = normalize_syslog_config(config)
+                if enabled:
+                    self._validate_syslog_endpoint(c, name, config, exclude_id=source_id)
+
+            sets = []
+            params = []
+            if "name" in fields:
+                sets.append("name=?")
+                params.append(name)
+            if "config" in fields:
+                sets.append("config_json=?")
+                params.append(dumps(config))
+            if "enabled" in fields:
+                sets.append("enabled=?")
+                params.append(int(enabled))
+                sets.append("status=CASE WHEN ?=0 THEN 'disabled' WHEN status='disabled' THEN 'unknown' ELSE status END")
+                params.append(int(enabled))
+            if not sets:
+                return current
+
+            sets.append("updated_at=?")
+            params.append(now_iso())
             try:
                 cur = c.execute(f"UPDATE sources SET {', '.join(sets)} WHERE id=?", (*params, source_id))
             except sqlite3.IntegrityError:
@@ -680,3 +722,69 @@ class SqliteAuditRepo:
                 "DELETE FROM collection_runs WHERE status != 'running' AND started_at < ?",
                 (cutoff,),
             ).rowcount
+
+
+SYSLOG_WILDcards = {"0.0.0.0", "::", ""}
+
+
+def normalize_syslog_config(config: Mapping[str, Any] | None) -> dict:
+    """Normalise une configuration Syslog sans modifier ses autres clés."""
+    normalized = dict(config or {})
+    protocol = str(normalized.get("protocol", "udp")).lower().strip()
+    if protocol not in {"udp", "tcp"}:
+        raise ValueError("Le protocole Syslog doit être udp ou tcp.")
+
+    host = str(normalized.get("host") or "127.0.0.1").strip().lower()
+    if not host:
+        host = "127.0.0.1"
+
+    port_value = normalized.get("port", 5514)
+    if isinstance(port_value, bool):
+        raise ValueError("Port Syslog invalide.")
+    try:
+        port = int(port_value)
+    except (TypeError, ValueError):
+        raise ValueError("Port Syslog invalide.") from None
+    if not 1 <= port <= 65535:
+        raise ValueError("Port Syslog invalide.")
+
+    normalized.update(protocol=protocol, host=host, port=port)
+    return normalized
+
+
+def _normalized_ip(host: str):
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
+
+
+def syslog_hosts_conflict(first: str, second: str) -> bool:
+    """Détecte un chevauchement réel, notamment entre wildcard et adresse spécifique."""
+    first = str(first or "127.0.0.1").strip().lower() or "127.0.0.1"
+    second = str(second or "127.0.0.1").strip().lower() or "127.0.0.1"
+
+    if first == second:
+        return True
+
+    first_ip = _normalized_ip(first)
+    second_ip = _normalized_ip(second)
+    if first_ip is not None and first_ip.is_unspecified:
+        if second_ip is not None:
+            return first_ip.version == second_ip.version
+        return True
+    if second_ip is not None and second_ip.is_unspecified:
+        if first_ip is not None:
+            return second_ip.version == first_ip.version
+        return True
+    return False
+
+
+def syslog_endpoints_conflict(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
+    first_protocol = str(first.get("protocol", "udp")).lower()
+    second_protocol = str(second.get("protocol", "udp")).lower()
+    if first_protocol != second_protocol:
+        return False
+    if int(first["port"]) != int(second["port"]):
+        return False
+    return syslog_hosts_conflict(str(first["host"]), str(second["host"]))

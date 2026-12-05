@@ -1,4 +1,3 @@
-
 """Récepteur Syslog UDP/TCP avec ingestion par lots."""
 
 from __future__ import annotations
@@ -319,6 +318,30 @@ class SyslogReceiverManager:
             return
 
         source_id = source["id"]
+
+        try:
+            from threat_hunting.storage.repositories import normalize_syslog_config, syslog_endpoints_conflict
+
+            endpoint = normalize_syslog_config(source.get("config") or {})
+            for existing_id, existing in self.receivers.items():
+                if existing_id == source_id:
+                    continue
+                existing_endpoint = normalize_syslog_config(existing.source.get("config") or {})
+                if syslog_endpoints_conflict(endpoint, existing_endpoint):
+                    existing_name = self.ingestion.storage.sources.get(existing_id)
+                    existing_name = existing_name["name"] if existing_name else existing_id
+                    raise OSError(
+                        f"Endpoint Syslog {endpoint['protocol'].upper()} "
+                        f"{endpoint['host']}:{endpoint['port']} déjà utilisé par la source '{existing_name}'."
+                    )
+
+        except Exception as exc:
+            self.ingestion.storage.sources.set_health(
+                source_id,
+                status="error",
+                error=str(exc),
+            )
+            raise
 
         await self.stop_source(source_id)
 
