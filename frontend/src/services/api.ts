@@ -2,10 +2,13 @@ import type {
   AlertImportResponse,
   AlertRecord,
   AlertStatus,
+  CollectionRunRecord,
   FileImportRecord,
+  HealthResponse,
   InvestigationDetail,
   InvestigationRecord,
   LocalIOCEntry,
+  MitreTechnique,
   MonitoringStatus,
   NormalizedEventRecord,
   SettingsResponse,
@@ -39,12 +42,13 @@ function query(params?: Record<string, string | number | boolean | undefined>) {
 }
 
 export const api = {
+  getHealth: () => fetchApi<HealthResponse>('/health'),
   getStats: () => fetchApi<StatsResponse>('/stats'),
   getSettings: () => fetchApi<SettingsResponse>('/settings'),
   getWazuhStatus: () => fetchApi<WazuhStatus>('/wazuh/status'),
   getWazuhAlerts: (limit = 50) => fetchApi<{ alerts: Record<string, unknown>[] }>(`/wazuh/alerts?limit=${limit}`),
 
-  getAlerts: (params?: { severity?: string; behavior?: string; status?: string; limit?: number; offset?: number }) =>
+  getAlerts: (params?: { severity?: string; behavior?: string; status?: string; investigation_id?: string; limit?: number; offset?: number }) =>
     fetchApi<{ total: number; items: AlertRecord[] }>(`/alerts${query(params)}`),
   updateAlertStatus: (id: string, status: AlertStatus) =>
     fetchApi<Record<string, unknown>>(`/alerts/${id}`, {
@@ -112,7 +116,8 @@ export const api = {
     fetchApi<{ effective: Record<string, unknown> }>('/settings/detection', { method: 'DELETE' }),
 
   // Data Sources & Ingestion
-  getSources: () => fetchApi<{ total: number; items: SourceRecord[] }>('/sources'),
+  getSources: (enabledOnly = false) =>
+    fetchApi<{ total: number; items: SourceRecord[] }>(`/sources${query({ enabled_only: enabledOnly || undefined })}`),
   createSource: (body: { name: string; type: string; config: Record<string, unknown>; enabled: boolean }) =>
     fetchApi<SourceRecord>('/sources', {
       method: 'POST',
@@ -133,10 +138,13 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
     }),
-  ingestFile: (file: File, sourceId?: string) => {
+  getSourceRuns: (id: string, limit = 20) =>
+    fetchApi<{ total: number; items: CollectionRunRecord[] }>(`/sources/${id}/runs?limit=${limit}`),
+  ingestFile: (file: File, sourceId?: string, fieldMappingJson?: string) => {
     const form = new FormData();
     form.append('file', file);
     if (sourceId) form.append('source_id', sourceId);
+    if (fieldMappingJson && fieldMappingJson.trim()) form.append('field_mapping', fieldMappingJson);
     return fetchApi<{
       source_id: string;
       import_id: string | null;
@@ -163,8 +171,9 @@ export const api = {
     limit?: number;
     offset?: number;
   }) => fetchApi<{ total: number; limit: number; offset: number; items: NormalizedEventRecord[] }>(`/events${query(params)}`),
+  getEvent: (id: string) => fetchApi<NormalizedEventRecord>(`/events/${id}`),
 
-  // Threat Intel & Local Feeds
+  // Threat Intel, Local Feeds & MITRE ATT&CK
   getObservedIocs: () => fetchApi<{ total: number; items: Record<string, unknown>[] }>('/intel/iocs'),
   getLocalIocs: () => fetchApi<{ total: number; items: LocalIOCEntry[] }>('/intel/local-feeds'),
   addLocalIoc: (body: { type: string; value: string; verdict: string; description: string }) =>
@@ -174,6 +183,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
   deleteLocalIoc: (id: string) => fetchApi<void>(`/intel/local-feeds/${id}`, { method: 'DELETE' }),
+  getMitreTechniques: (params?: { q?: string; tactic?: string; limit?: number; offset?: number }) =>
+    fetchApi<{ total: number; items: MitreTechnique[] }>(`/mitre/techniques${query(params)}`),
+  getMitreTechnique: (id: string) => fetchApi<MitreTechnique>(`/mitre/techniques/${id}`),
 
   // Continuous Monitoring & Retention
   getMonitoringStatus: () => fetchApi<MonitoringStatus>('/monitoring/status'),

@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Eye, X, Crosshair } from 'lucide-react';
+import { Crosshair, Eye, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/services/api';
-import type { NormalizedEventRecord } from '@/types';
-import { Badge } from '@/components/ui/Badge';
+import type { NormalizedEventRecord, SourceRecord } from '@/types';
+import { Badge, type BadgeVariant } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
+
+function sevVariant(s: string): BadgeVariant {
+  if (s === 'critical' || s === 'high' || s === 'medium' || s === 'low') return s;
+  return 'default';
+}
 
 export function EventExplorer() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [events, setEvents] = useState<NormalizedEventRecord[]>([]);
+  const [sources, setSources] = useState<SourceRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState<NormalizedEventRecord | null>(null);
   const [error, setError] = useState('');
 
   const [text, setText] = useState('');
   const [ip, setIp] = useState('');
+  const [hostname, setHostname] = useState('');
+  const [sourceId, setSourceId] = useState('');
   const [sourceType, setSourceType] = useState('');
   const [severity, setSeverity] = useState('');
   const [start, setStart] = useState('');
@@ -24,11 +33,17 @@ export function EventExplorer() {
   const [offset, setOffset] = useState(0);
   const limit = 50;
 
+  useEffect(() => {
+    api.getSources().then((r) => setSources(r.items)).catch(() => {});
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const res = await api.getEvents({
         text: text || undefined,
         ip: ip || undefined,
+        hostname: hostname || undefined,
+        source_id: sourceId || undefined,
         source_type: sourceType || undefined,
         severity: severity || undefined,
         start: start ? new Date(start).toISOString() : undefined,
@@ -42,10 +57,12 @@ export function EventExplorer() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [text, ip, sourceType, severity, start, end, offset]);
+  }, [text, ip, hostname, sourceId, sourceType, severity, start, end, offset]);
 
   useEffect(() => {
-    const tId = window.setTimeout(() => { void load(); }, 0);
+    const tId = window.setTimeout(() => {
+      void load();
+    }, 0);
     return () => window.clearTimeout(tId);
   }, [load]);
 
@@ -61,70 +78,120 @@ export function EventExplorer() {
   return (
     <section className="space-y-6">
       <header>
-        <h1 className="text-2xl font-bold">{t('events.title')}</h1>
-        <p className="mt-1 text-sm text-gray-500">{t('events.subtitle')}</p>
+        <h1 className="text-2xl font-bold text-[var(--text-primary)]">{t('events.title')}</h1>
+        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('events.subtitle')}</p>
       </header>
 
-      <div className="glass-card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <label className="relative lg:col-span-2">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+      <div className="soc-card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="relative">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
           <input
             value={text}
-            onChange={(e) => { setOffset(0); setText(e.target.value); }}
+            onChange={(e) => {
+              setOffset(0);
+              setText(e.target.value);
+            }}
             placeholder={t('events.searchText')}
-            className="w-full rounded-lg border border-gray-200 bg-transparent py-2 pl-9 pr-3 text-sm dark:border-gray-700"
+            className="soc-input w-full pl-9"
           />
         </label>
         <input
           value={ip}
-          onChange={(e) => { setOffset(0); setIp(e.target.value); }}
+          onChange={(e) => {
+            setOffset(0);
+            setIp(e.target.value);
+          }}
           placeholder={t('events.filterIp')}
-          className="rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm dark:border-gray-700"
+          className="soc-input"
+        />
+        <input
+          value={hostname}
+          onChange={(e) => {
+            setOffset(0);
+            setHostname(e.target.value);
+          }}
+          placeholder={t('events.filterHost')}
+          className="soc-input"
         />
         <select
+          value={sourceId}
+          onChange={(e) => {
+            setOffset(0);
+            setSourceId(e.target.value);
+          }}
+          className="soc-select"
+        >
+          <option value="">{t('events.allSourceInstances')}</option>
+          {sources.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name} ({s.type})
+            </option>
+          ))}
+        </select>
+
+        <select
           value={sourceType}
-          onChange={(e) => { setOffset(0); setSourceType(e.target.value); }}
-          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#231E30]"
+          onChange={(e) => {
+            setOffset(0);
+            setSourceType(e.target.value);
+          }}
+          className="soc-select"
         >
           <option value="">{t('events.allSources')}</option>
           {['zeek', 'suricata', 'wazuh', 'firewall', 'syslog', 'webhook', 'splunk'].map((s) => (
-            <option key={s} value={s}>{s}</option>
+            <option key={s} value={s}>
+              {s}
+            </option>
           ))}
         </select>
         <select
           value={severity}
-          onChange={(e) => { setOffset(0); setSeverity(e.target.value); }}
-          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-[#231E30]"
+          onChange={(e) => {
+            setOffset(0);
+            setSeverity(e.target.value);
+          }}
+          className="soc-select"
         >
           <option value="">{t('events.allSeverities')}</option>
           {['critical', 'high', 'medium', 'low', 'info', 'unknown'].map((s) => (
-            <option key={s} value={s}>{s}</option>
+            <option key={s} value={s}>
+              {s}
+            </option>
           ))}
         </select>
-        <div className="flex gap-2">
-          <input
-            type="datetime-local"
-            value={start}
-            onChange={(e) => { setOffset(0); setStart(e.target.value); }}
-            aria-label="Start"
-            className="w-full rounded-lg border border-gray-200 bg-transparent px-2 py-2 text-xs dark:border-gray-700"
-          />
-          <input
-            type="datetime-local"
-            value={end}
-            onChange={(e) => { setOffset(0); setEnd(e.target.value); }}
-            aria-label="End"
-            className="w-full rounded-lg border border-gray-200 bg-transparent px-2 py-2 text-xs dark:border-gray-700"
-          />
-        </div>
+        <input
+          type="datetime-local"
+          value={start}
+          onChange={(e) => {
+            setOffset(0);
+            setStart(e.target.value);
+          }}
+          aria-label="Start"
+          className="soc-input text-xs"
+        />
+        <input
+          type="datetime-local"
+          value={end}
+          onChange={(e) => {
+            setOffset(0);
+            setEnd(e.target.value);
+          }}
+          aria-label="End"
+          className="soc-input text-xs"
+        />
       </div>
 
-      {error && <p role="alert" className="rounded-lg bg-konan-red/10 p-3 text-sm text-konan-red">{error}</p>}
+      {error && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">{error}</p>}
 
-      <article className="glass-card p-5">
-        <div className="mb-3 flex items-center justify-between text-xs text-gray-500">
-          <span>{total} {t('events.matching')}</span>
-          <div className="flex gap-2">
+      <article className="soc-card p-5">
+        <div className="mb-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
+          <span>
+            {total} {t('events.matching')}
+          </span>
+          <div className="flex items-center gap-2">
+            <span>
+              {total === 0 ? 0 : offset + 1}–{Math.min(offset + limit, total)}
+            </span>
             <Button size="sm" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>
               ←
             </Button>
@@ -137,7 +204,7 @@ export function EventExplorer() {
         {events.length ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="text-xs text-gray-500">
+              <thead className="text-xs text-[var(--text-muted)]">
                 <tr>
                   <th className="p-2">{t('events.timestamp')}</th>
                   <th className="p-2">{t('events.source')}</th>
@@ -151,22 +218,26 @@ export function EventExplorer() {
               </thead>
               <tbody>
                 {events.map((ev) => (
-                  <tr key={ev.id} className="border-t border-gray-100 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/40">
-                    <td className="whitespace-nowrap p-2 font-mono text-xs">{ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '—'}</td>
-                    <td className="p-2">{ev.source_type}</td>
-                    <td className="p-2">{ev.event_type}</td>
+                  <tr key={ev.id} className="border-t border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]">
+                    <td className="whitespace-nowrap p-2 font-mono text-xs">
+                      {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : '—'}
+                    </td>
                     <td className="p-2">
-                      <Badge variant={(['critical', 'high', 'medium', 'low'].includes(ev.severity) ? ev.severity : 'default') as 'default'}>
-                        {ev.severity}
-                      </Badge>
+                      <Badge>{ev.source_type}</Badge>
+                    </td>
+                    <td className="p-2 text-xs">{ev.event_type}</td>
+                    <td className="p-2">
+                      <Badge variant={sevVariant(ev.severity)}>{ev.severity}</Badge>
                     </td>
                     <td className="p-2 font-mono text-xs">
-                      {ev.source_ip ?? '—'}{ev.source_port != null ? `:${ev.source_port}` : ''}
+                      {ev.source_ip ?? '—'}
+                      {ev.source_port != null ? `:${ev.source_port}` : ''}
                     </td>
                     <td className="p-2 font-mono text-xs">
-                      {ev.destination_ip ?? '—'}{ev.destination_port != null ? `:${ev.destination_port}` : ''}
+                      {ev.destination_ip ?? '—'}
+                      {ev.destination_port != null ? `:${ev.destination_port}` : ''}
                     </td>
-                    <td className="max-w-xs truncate p-2 text-xs">{ev.description ?? '—'}</td>
+                    <td className="max-w-xs truncate p-2 text-xs text-[var(--text-secondary)]">{ev.description ?? '—'}</td>
                     <td className="p-2">
                       <Button size="sm" variant="ghost" onClick={() => setSelected(ev)}>
                         <Eye className="h-4 w-4" />
@@ -178,42 +249,47 @@ export function EventExplorer() {
             </table>
           </div>
         ) : (
-          <p className="py-8 text-center text-sm text-gray-500">{t('common.no_data')}</p>
+          <p className="py-8 text-center text-sm text-[var(--text-muted)]">{t('common.no_data')}</p>
         )}
       </article>
 
-      {selected && (
-        <div className="glass-card space-y-4 border-2 border-konan-purple/30 p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold">{t('events.detailTitle')} · {selected.id}</h2>
-            <div className="flex gap-2">
+      <Modal
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        title={`${t('events.detailTitle')} · ${selected?.id ?? ''}`}
+        subtitle={selected ? `${selected.source_type} / ${selected.event_type} · ${selected.protocol ?? '—'}` : ''}
+        maxWidth="max-w-4xl"
+      >
+        {selected && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2 text-xs">
+                <Badge variant={sevVariant(selected.severity)}>{selected.severity}</Badge>
+                {selected.hostname && <Badge variant="info">{selected.hostname}</Badge>}
+                <span className="font-mono text-[var(--text-muted)]">fp: {selected.fingerprint.slice(0, 16)}...</span>
+              </div>
               {selected.source_ip && (
                 <Button size="sm" variant="outline" onClick={() => void huntIp(selected.source_ip!)}>
-                  <Crosshair className="mr-1 h-3.5 w-3.5" />
+                  <Crosshair className="mr-1.5 h-3.5 w-3.5" />
                   {t('events.huntIp')} ({selected.source_ip})
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>
-                <X className="h-4 w-4" />
-              </Button>
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase text-[var(--text-muted)]">{t('events.normalizedFields')}</h3>
+                <pre className="soc-code max-h-72 overflow-auto p-3">{JSON.stringify(selected.normalized_fields, null, 2)}</pre>
+              </div>
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase text-[var(--text-muted)]">{t('events.rawEvent')}</h3>
+                <pre className="soc-code max-h-72 overflow-auto p-3">
+                  {typeof selected.raw_event === 'string' ? selected.raw_event : JSON.stringify(selected.raw_event, null, 2)}
+                </pre>
+              </div>
             </div>
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase text-gray-500">{t('events.normalizedFields')}</h3>
-              <pre className="max-h-64 overflow-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100">
-                {JSON.stringify(selected.normalized_fields, null, 2)}
-              </pre>
-            </div>
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase text-gray-500">{t('events.rawEvent')}</h3>
-              <pre className="max-h-64 overflow-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100">
-                {typeof selected.raw_event === 'string' ? selected.raw_event : JSON.stringify(selected.raw_event, null, 2)}
-              </pre>
-            </div>
-          </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </section>
   );
 }

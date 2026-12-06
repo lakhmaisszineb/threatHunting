@@ -1,35 +1,104 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --surface-page: #f5f7fb;
+  --surface-card: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f1f5f9;
+  --surface-hover: #f8fafc;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --chart-grid: #e2e8f0;
+  --chart-axis: #64748b;
+  --chart-tooltip-bg: #ffffff;
+  --chart-tooltip-border: #e2e8f0;
+  --code-bg: #0f172a;
+  --code-text: #e2e8f0;
+}
+
+.dark {
+  --surface-page: #0b101b;
+  --surface-card: #121928;
+  --surface-elevated: #172033;
+  --surface-subtle: #1a2438;
+  --surface-hover: #1e2940;
+  --border-subtle: #243047;
+  --border-strong: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --chart-grid: #243047;
+  --chart-axis: #94a3b8;
+  --chart-tooltip-bg: #172033;
+  --chart-tooltip-border: #334155;
+  --code-bg: #080c15;
+  --code-text: #e2e8f0;
+}
+
 @layer base {
   body {
-    @apply bg-gray-50 text-konan-dark dark:bg-konan-darkBg dark:text-gray-100 font-sans antialiased transition-colors duration-300;
+    background-color: var(--surface-page);
+    color: var(--text-primary);
+    @apply font-sans antialiased transition-colors duration-200;
   }
 }
 
-@layer utilities {
-  .glass {
-    @apply bg-white/80 dark:bg-[#231E30]/80 backdrop-blur-md border border-gray-200 dark:border-gray-800;
+@layer components {
+  .soc-nav {
+    background-color: color-mix(in srgb, var(--surface-card) 88%, transparent);
+    border-color: var(--border-subtle);
+    @apply backdrop-blur-md border-b;
   }
-  .glass-card {
-    @apply bg-white dark:bg-[#231E30] border border-gray-100 dark:border-gray-800 shadow-sm hover:shadow-md transition-all duration-300 rounded-xl;
+
+  .glass-card,
+  .soc-card {
+    background-color: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+    @apply rounded-xl shadow-sm transition-colors duration-200;
+  }
+
+  .soc-card-interactive {
+    background-color: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+    @apply rounded-xl shadow-sm transition-all duration-200 hover:border-konan-purple/40 hover:shadow-md;
+  }
+
+  .soc-subtle {
+    background-color: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .soc-input,
+  .soc-select {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    @apply rounded-lg px-3 py-2 text-sm focus:border-konan-purple focus:outline-none focus:ring-2 focus:ring-konan-purple/20;
+  }
+
+  .soc-code {
+    background-color: var(--code-bg);
+    color: var(--code-text);
+    border: 1px solid var(--border-subtle);
+    @apply rounded-lg font-mono text-xs;
   }
 }
 
-/* Scrollbar élégante */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  @apply bg-transparent;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-300 dark:bg-gray-700 rounded-full;
-}
-::-webkit-scrollbar-thumb:hover {
-  @apply bg-gray-400 dark:bg-gray-600;
+  background-color: var(--border-strong);
+  border-radius: 9999px;
 }

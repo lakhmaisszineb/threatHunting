@@ -4,11 +4,16 @@ export type Severity = "low" | "medium" | "high" | "critical" | "none";
 export type Confidence = "low" | "medium" | "high" | "unknown";
 export type AlertStatus = "open" | "acknowledged" | "resolved" | "false_positive";
 
+export interface HealthResponse {
+  status: string;
+  version: string;
+}
+
 export interface InvestigationRecord {
   id: string;
   mode: InvestigationMode;
   status: InvestigationStatus;
-  source: { type: string; file?: string; alert_count?: number; entity?: string; event_count?: number };
+  source: { type: string; file?: string; alert_count?: number; entity?: string; event_count?: number; behavior?: string };
   highest_severity: Severity;
   behaviors: string[];
   created_at: string;
@@ -60,14 +65,31 @@ export interface InvestigationReport {
     criteria: string;
   }[];
   alerts: Record<string, unknown>[];
-  hypotheses: { id?: string; title?: string; hypothesis?: string; description?: string; confidence?: Confidence }[];
-  network_analysis: { analyses: Record<string, unknown>[] };
+  hypotheses: {
+    id?: string;
+    status?: string;
+    rule?: string;
+    title?: string;
+    hypothesis?: string;
+    description?: string;
+    source_ip?: string | null;
+    evidence_to_collect?: string[];
+    confidence?: Confidence;
+  }[];
+  network_analysis: {
+    analyses: Record<string, unknown>[];
+    total_analyzed_alerts?: number;
+    source?: string;
+  };
   ioc_findings: {
     value: string;
     type: string;
     cti_status: string;
     cti_sources?: string[];
-    cti?: { verdict: string; details?: string; owner?: string };
+    confidence?: Confidence;
+    evidence_references?: string[];
+    related_source_ips?: string[];
+    cti?: { verdict: string; details?: string; owner?: string; country?: string };
   }[];
   cti_summary: {
     statuses: Record<string, number>;
@@ -77,9 +99,12 @@ export interface InvestigationReport {
     technique_id: string;
     technique_name: string | null;
     tactic?: string | null;
+    tactics?: string[];
     description?: string | null;
     url?: string | null;
     justification?: string;
+    source_rule?: string;
+    source_ip?: string | null;
     confidence?: Confidence;
     attack_data: "verified" | "stix_unavailable" | "unverified";
   }[];
@@ -99,7 +124,16 @@ export interface MonitoringStatus {
   min_trigger_score: number;
   min_correlated_alerts: number;
   last_tick_at: string | null;
-  last_summary: Record<string, unknown> | null;
+  last_summary: {
+    sources_polled?: number;
+    events_ingested?: number;
+    poll_errors?: string[];
+    events_scanned?: number;
+    alerts_detected?: number;
+    correlated_groups?: number;
+    investigations_triggered?: string[];
+    groups_suppressed_or_deduped?: number;
+  } | null;
 }
 
 export interface StatsResponse {
@@ -148,6 +182,18 @@ export interface SourceRecord {
   updated_at: string;
 }
 
+export interface CollectionRunRecord {
+  id: number;
+  source_id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  events_fetched: number;
+  events_new: number;
+  events_duplicate: number;
+  error: string | null;
+}
+
 export interface NormalizedEventRecord {
   id: string;
   fingerprint: string;
@@ -177,14 +223,18 @@ export interface AlertRecord {
   behavior?: string;
   severity: string;
   confidence?: string;
+  score?: number;
   src_ip?: string | null;
   dst_ip?: string | null;
   description?: string;
+  criteria?: string;
   investigation_id: string;
   investigation_mode?: string;
   investigated_at: string;
+  updated_at?: string;
   recommended_steps?: string[];
   evidence?: Record<string, unknown>;
+  limitations?: string[];
 }
 
 export interface LocalIOCEntry {
@@ -195,6 +245,16 @@ export interface LocalIOCEntry {
   source: string;
   description?: string;
   created_at?: string;
+}
+
+export interface MitreTechnique {
+  technique_id: string;
+  name: string;
+  tactics: string[];
+  url: string | null;
+  description: string;
+  is_subtechnique?: boolean;
+  references?: { source?: string; url?: string; description?: string }[];
 }
 
 export interface FileImportRecord {
