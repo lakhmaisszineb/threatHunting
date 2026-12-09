@@ -54,15 +54,16 @@ export function Navbar() {
     let active = true;
     const check = async () => {
       try {
-        const [h, a] = await Promise.all([
+        const [h, a, unread] = await Promise.all([
           api.getHealth(),
-          api.getAlerts({ status: 'open', limit: 5 }).catch(() => ({ total: 0, items: [] })),
+          api.getAlerts({ unread: true, limit: 5 }).catch(() => ({ total: 0, items: [] })),
+          api.getUnreadAlertCount().catch(() => ({ unread: 0, count: 0 })),
         ]);
         if (!active) return;
         setApiOnline(h.status === 'ok');
         setApiVersion(h.version);
         setOpenAlerts(a.items);
-        setOpenAlertCount(a.total);
+        setOpenAlertCount(unread.unread ?? unread.count ?? 0);
       } catch {
         if (!active) return;
         setApiOnline(false);
@@ -171,7 +172,13 @@ export function Navbar() {
                       <Link
                         key={a.id}
                         to={`/investigations/${a.investigation_id}`}
-                        onClick={() => setNotifOpen(false)}
+                        onClick={() => {
+                          setNotifOpen(false);
+                          void api.markAlertRead(a.id).then(() => {
+                            setOpenAlerts((items) => items.filter((item) => item.id !== a.id));
+                            setOpenAlertCount((count) => Math.max(0, count - 1));
+                          });
+                        }}
                         className="block rounded-lg p-2 text-xs transition-colors hover:bg-[var(--surface-subtle)]"
                       >
                         <div className="flex items-center justify-between gap-2">

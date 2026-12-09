@@ -204,7 +204,13 @@ CREATE TABLE app_meta (
 );
 """)
 
-MIGRATIONS: list[Migration] = [MIGRATION_1]
+MIGRATION_2 = Migration(2, "alert_read_state", """
+ALTER TABLE alerts ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alerts ADD COLUMN read_at TEXT;
+CREATE INDEX idx_alerts_is_read ON alerts(is_read);
+""")
+
+MIGRATIONS: list[Migration] = [MIGRATION_1, MIGRATION_2]
 
 
 def _now() -> str:

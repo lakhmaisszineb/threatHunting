@@ -96,5 +96,6 @@ def network_analysis_agent(state: InvestigationState) -> dict[str, Any]:
             "source": normalized_data.get("source", "normalized_zeek_events"),
         },
         "current_step": "network_analysis_completed",
+        "investigation_attempts": 2 if int(state.get("investigation_attempts", 0)) == 1 else int(state.get("investigation_attempts", 0)),
         "messages": [f"[network_agent] {len(analyses)} alerte(s) analysée(s)"],
     }

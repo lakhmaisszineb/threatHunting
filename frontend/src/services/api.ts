@@ -48,8 +48,11 @@ export const api = {
   getWazuhStatus: () => fetchApi<WazuhStatus>('/wazuh/status'),
   getWazuhAlerts: (limit = 50) => fetchApi<{ alerts: Record<string, unknown>[] }>(`/wazuh/alerts?limit=${limit}`),
 
-  getAlerts: (params?: { severity?: string; behavior?: string; status?: string; investigation_id?: string; limit?: number; offset?: number }) =>
+  getAlerts: (params?: { severity?: string; behavior?: string; status?: string; investigation_id?: string; unread?: boolean; is_read?: boolean; limit?: number; offset?: number }) =>
     fetchApi<{ total: number; items: AlertRecord[] }>(`/alerts${query(params)}`),
+  getUnreadAlertCount: () => fetchApi<{ unread: number; count: number }>('/alerts/unread-count'),
+  markAlertRead: (id: string) =>
+    fetchApi<Record<string, unknown>>(`/alerts/${id}/read`, { method: 'PATCH' }),
   updateAlertStatus: (id: string, status: AlertStatus) =>
     fetchApi<Record<string, unknown>>(`/alerts/${id}`, {
       method: 'PATCH',

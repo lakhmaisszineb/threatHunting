@@ -5,7 +5,7 @@ from threat_hunting.agents.hypothesis_templates import EXTRA_HYPOTHESES
 
 
 from threat_hunting.agents.state import InvestigationState
-
+from threat_hunting.core.rag import retrieve_knowledge
 
 RULE_HYPOTHESES = {
     "possible_port_scan": {
@@ -72,6 +72,9 @@ def hypothesis_agent(state: InvestigationState) -> dict[str, Any]:
                 "description": template["description"],
                 "source_ip": alert.get("src_ip"),
                 "evidence_to_collect": template["evidence_to_collect"],
+                "knowledge_references": retrieve_knowledge(
+                    f"{rule} {template['title']} {template['description']}", limit=3
+                ),
                 "alert_reference": {
                     "rule": rule,
                     "source_ip": alert.get("src_ip"),

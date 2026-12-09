@@ -636,6 +636,7 @@ class AlertFilters:
     behavior: str | None = None
     investigation_id: str | None = None
     source_id: str | None = None
+    is_read: bool | None = None
 
 
 class SqliteAlertRepo:
@@ -647,6 +648,8 @@ class SqliteAlertRepo:
         d = dict(r)
         d["recommended_steps"] = loads(d.pop("recommended_json"), [])
         d["alert"] = loads(d.pop("alert_json"), {})
+        d["is_read"] = bool(d.get("is_read", 0))
+        d["unread"] = not d["is_read"]
         return d
 
     def get(self, alert_id: str) -> dict | None:
@@ -660,7 +663,11 @@ class SqliteAlertRepo:
         for col in ("severity", "status", "behavior", "investigation_id", "source_id"):
             val = getattr(f, col)
             if val:
-                conds.append(f"{col}=?"); params.append(val)
+                conds.append(f"{col}=?")
+                params.append(val)
+        if f.is_read is not None:
+            conds.append("is_read=?")
+            params.append(1 if f.is_read else 0)
         where = (" WHERE " + " AND ".join(conds)) if conds else ""
         c = self.db.read()
         total = c.execute(f"SELECT COUNT(*) FROM alerts{where}", params).fetchone()[0]
@@ -668,17 +675,30 @@ class SqliteAlertRepo:
                          (*params, limit, offset)).fetchall()
         return [self._row(r) for r in rows], total
 
-    def set_status(self, alert_id: str, status: str) -> dict | None:
-        if status not in ALERT_STATUSES:
-            raise ValueError(f"Statut d'alerte invalide : {status}")
+    def count_unread(self) -> int:
+        row = self.db.read().execute("SELECT COUNT(*) AS n FROM alerts WHERE is_read=0").fetchone()
+        return int(row["n"] if row else 0)
+
+    def mark_read(self, alert_id: str) -> dict | None:
+        ts = now_iso()
         with self.db.transaction() as c:
-            if c.execute("UPDATE alerts SET status=?, updated_at=? WHERE id=?", (status, now_iso(), alert_id)).rowcount == 0:
+            if c.execute("UPDATE alerts SET is_read=1, read_at=?, updated_at=? WHERE id=?",
+                         (ts, ts, alert_id)).rowcount == 0:
                 return None
         return self.get(alert_id)
 
     def severity_distribution(self) -> dict[str, int]:
         rows = self.db.read().execute("SELECT severity, COUNT(*) AS n FROM alerts GROUP BY severity")
         return {r["severity"]: r["n"] for r in rows}
+
+    def set_status(self, alert_id: str, status: str) -> dict | None:
+        if status not in ALERT_STATUSES:
+            raise ValueError(f"Statut d'alerte invalide : {status}")
+        with self.db.transaction() as c:
+            if c.execute("UPDATE alerts SET status=?, updated_at=? WHERE id=?",
+                         (status, now_iso(), alert_id)).rowcount == 0:
+                return None
+        return self.get(alert_id)
 
 
 # Audit

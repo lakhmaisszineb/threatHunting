@@ -100,7 +100,8 @@ class SourceCollectRequest(BaseModel):
 
 
 class AlertStatusUpdate(BaseModel):
-    status: str = Field(pattern="^(open|acknowledged|resolved|false_positive)$")
+    status: str | None = Field(default=None, pattern="^(open|acknowledged|resolved|false_positive)$")
+    is_read: bool | None = None
 
 
 class LocalIOCEntryCreate(BaseModel):
@@ -414,15 +415,23 @@ def create_app(
         behavior: str | None = None,
         status: str | None = None,
         investigation_id: str | None = None,
+        unread: bool | None = None,
+        is_read: bool | None = None,
         limit: int = Query(100, ge=1, le=500),
         offset: int = Query(0, ge=0),
     ):
+        read_filter = is_read
+        if unread is True:
+            read_filter = False
+        elif unread is False:
+            read_filter = True
         rows, total = store.storage.alerts.list(
             AlertFilters(
                 severity=severity,
                 status=status,
                 behavior=behavior,
                 investigation_id=investigation_id,
+                is_read=read_filter,
             ),
             limit=limit,
             offset=offset,
@@ -440,14 +449,38 @@ def create_app(
                 "investigation_mode": inv.get("mode"),
                 "investigated_at": row["created_at"],
                 "updated_at": row["updated_at"],
+                "is_read": row["is_read"],
+                "read_at": row.get("read_at"),
+                "unread": not row["is_read"],
             })
         return {"total": total, "items": items}
 
-    @app.patch("/api/alerts/{alert_id}", dependencies=[Depends(require_api_key)])
-    def update_alert_status(alert_id: str, body: AlertStatusUpdate):
-        updated = store.storage.alerts.set_status(alert_id, body.status)
+    @app.get("/api/alerts/unread-count", dependencies=[Depends(require_api_key)])
+    def unread_alert_count():
+        count = store.storage.alerts.count_unread()
+        return {"unread": count, "count": count}
+
+    @app.patch("/api/alerts/{alert_id}/read", dependencies=[Depends(require_api_key)])
+    def mark_alert_read(alert_id: str):
+        updated = store.storage.alerts.mark_read(alert_id)
         if updated is None:
             raise HTTPException(404, "Alerte introuvable.")
+        updated["unread"] = False
+        return updated
+
+    @app.patch("/api/alerts/{alert_id}", dependencies=[Depends(require_api_key)])
+    def update_alert_status(alert_id: str, body: AlertStatusUpdate):
+        updated = None
+        if body.status is not None:
+            updated = store.storage.alerts.set_status(alert_id, body.status)
+        if body.is_read is True:
+            updated = store.storage.alerts.mark_read(alert_id)
+        if updated is None:
+            existing = store.storage.alerts.get(alert_id)
+            if existing is None:
+                raise HTTPException(404, "Alerte introuvable.")
+            updated = existing
+        updated["unread"] = not bool(updated.get("is_read", False))
         return updated
 
     @app.get("/api/stats", dependencies=[Depends(require_api_key)])
@@ -925,6 +958,30 @@ def create_app(
             raise HTTPException(404, "Technique MITRE introuvable.")
         return {"technique_id": technique_id.upper(), **entry}
 
+    @app.post("/api/mitre/refresh", dependencies=[Depends(require_api_key)])
+    def refresh_mitre():
+        import requests
+        from threat_hunting.core.mitre_data import STIX_URL, load_attack_index
+
+        dest = Path(config.MITRE_STIX_PATH)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        temp = dest.with_suffix(dest.suffix + ".download")
+        try:
+            with requests.get(STIX_URL, stream=True, timeout=60) as response:
+                response.raise_for_status()
+                with temp.open("wb") as out:
+                    for chunk in response.iter_content(1 << 20):
+                        if chunk:
+                            out.write(chunk)
+            temp.replace(dest)
+            index = load_attack_index(dest)
+            from threat_hunting.agents.mitre import refresh_mitre_index
+            refresh_mitre_index()
+            return {"refreshed": True, "techniques_loaded": len(index)}
+        except Exception as exc:
+            temp.unlink(missing_ok=True)
+            raise HTTPException(502, f"Actualisation MITRE impossible : {type(exc).__name__}: {exc}") from None
+
     #  Threat Intelligence & flux locaux
     @app.get("/api/intel/iocs", dependencies=[Depends(require_api_key)])
     def list_observed_iocs(limit: int = Query(200, ge=1, le=1000)):
@@ -986,5 +1043,20 @@ def create_app(
     def storage_cleanup(body: CleanupRequest | None = None):
         days = body.retention_days if body else config.RETENTION_DAYS
         return event_storage.cleanup_old_data(days)
+
+    @app.get("/api/formats", dependencies=[Depends(require_api_key)])
+    def supported_formats():
+        return {
+            "formats": [
+                {"name": "pcap", "supported": True, "extensions": [".pcap", "pcapng"]},
+                {"name": "zeek", "supported": True, "extensions": [".log", ".json", ".jsonl"]},
+                {"name": "suricata", "supported": True, "extensions": [".json", ".jsonl", ".eve"]},
+                {"name": "firewall", "supported": True, "extensions": [".json", ".jsonl", ".csv"]},
+                {"name": "ids_ips", "supported": True, "extensions": [".json", ".jsonl"]},
+                {"name": "syslog", "supported": True, "extensions": [".log", ".txt"]},
+                {"name": "json", "supported": True, "extensions": [".json", ".jsonl"]},
+                {"name": "csv", "supported": True, "extensions": [".csv"]},
+            ],
+        }
 
     return app

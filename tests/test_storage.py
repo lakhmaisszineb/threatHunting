@@ -40,12 +40,12 @@ def test_migrate_creates_schema_and_is_idempotent(tmp_path):
 def test_failed_migration_rolls_back_and_keeps_backup(tmp_path):
     db = Database(tmp_path / "b.db")
     migrate(db)
-    bad = Migration(2, "bad", "CREATE TABLE ok_table(x INTEGER); INSERT INTO table_that_does_not_exist VALUES (1);")
+    bad = Migration(99, "bad", "CREATE TABLE ok_table(x INTEGER); INSERT INTO table_that_does_not_exist VALUES (1);")
     with pytest.raises(MigrationError):
         migrate(db, MIGRATIONS + [bad])
-    assert current_version(db) == 1
+    assert current_version(db) == 2
     assert not db.read().execute("SELECT 1 FROM sqlite_master WHERE name='ok_table'").fetchone()
-    assert (tmp_path / "b.db.bak-v1").exists()
+    assert (tmp_path / "b.db.bak-v2").exists()
 
 
 def test_memory_db_rejected(tmp_path):

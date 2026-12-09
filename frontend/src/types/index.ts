@@ -235,6 +235,9 @@ export interface AlertRecord {
   recommended_steps?: string[];
   evidence?: Record<string, unknown>;
   limitations?: string[];
+  is_read?: boolean;
+  unread?: boolean;
+  read_at?: string | null;
 }
 
 export interface LocalIOCEntry {

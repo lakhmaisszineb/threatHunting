@@ -10,6 +10,7 @@ from threat_hunting.agents.supervisor import supervisor_node
 from threat_hunting.core.detection_engine import DetectionEngine
 from threat_hunting.core.graph import run_investigation
 from threat_hunting.core.mitre_data import build_index, load_attack_index
+from threat_hunting.core.rag import retrieve_knowledge
 from threat_hunting.reporting.export import save_json, to_pdf_bytes
 from threat_hunting.tools.virustotal import VirusTotalClient
 
@@ -251,3 +252,15 @@ def test_export_json_and_pdf(monkeypatch, tmp_path):
     assert orjson.loads(p.read_bytes())["meta"]["mode"] == "alert_triggered"
     pdf = to_pdf_bytes(r)
     assert pdf.startswith(b"%PDF") and len(pdf) > 2000
+
+
+def test_rag_local_knowledge(with_index):
+    out = retrieve_knowledge("possible dns tunneling TXT entropy", mitre_index=INDEX)
+    assert len(out) > 0
+    assert any("dns" in hit["text"].lower() or "dns" in hit["title"].lower() for hit in out)
+
+
+def test_local_rag_dns_knowledge():
+    hits = retrieve_knowledge("dns tunneling entropy TXT exfiltration", limit=3)
+    assert hits
+    assert any("DNS" in hit["title"] or "tunnel" in hit["text"].lower() or "dns" in hit["text"].lower() for hit in hits)

@@ -23,6 +23,7 @@ class InvestigationState(TypedDict):
 
     # Contrôle
     current_step: str
+    investigation_attempts: int
     messages: Annotated[List[str], operator.add]
 
     # Rapport final

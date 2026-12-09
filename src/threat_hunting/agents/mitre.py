@@ -4,7 +4,7 @@ Les noms, tactiques et URL proviennent du bundle STIX officiel (voir core/mitre_
 """
 
 import ipaddress
-from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from threat_hunting import config
@@ -13,11 +13,7 @@ from threat_hunting.core.constants import FIELD_DST_IP, FIELD_SRC_IP, ZEEK_CONN,
 from threat_hunting.core.mitre_data import load_attack_index
 
 CONF_ORDER = ["low", "medium", "high"]
-
-
-@lru_cache(maxsize=1)
-def _get_index() -> dict[str, dict[str, Any]]:
-    return load_attack_index(config.MITRE_STIX_PATH)
+_MITRE_INDEX_CACHE: dict[str, Any] = {}
 
 
 def _cap(alert_conf: str | None, ceiling: str) -> str:
@@ -99,3 +95,25 @@ def mitre_mapping_agent(state: InvestigationState) -> dict[str, Any]:
         "current_step": "mitre_mapping_completed",
         "messages": [f"[mitre_agent] {len(mappings)} mapping(s) produite(s), {skipped} écartée(s){note}"],
     }
+
+
+def _get_index() -> dict[str, dict[str, Any]]:
+    stix = Path(config.MITRE_STIX_PATH)
+    cache = stix.with_name("attack_index.json")
+    signature = (
+        str(stix),
+        stix.stat().st_mtime_ns if stix.exists() else 0,
+        stix.stat().st_size if stix.exists() else 0,
+        cache.stat().st_mtime_ns if cache.exists() else 0,
+        cache.stat().st_size if cache.exists() else 0,
+    )
+    cached_signature = _MITRE_INDEX_CACHE.get("signature")
+    if cached_signature != signature:
+        _MITRE_INDEX_CACHE["signature"] = signature
+        _MITRE_INDEX_CACHE["index"] = load_attack_index(stix, cache)
+    return _MITRE_INDEX_CACHE.get("index", {})
+
+
+def refresh_mitre_index() -> dict[str, dict[str, Any]]:
+    _MITRE_INDEX_CACHE.clear()
+    return _get_index()

@@ -26,7 +26,16 @@ def build_investigation_graph():
     workflow.add_edge("network_agent", "ioc_cti_agent")
     workflow.add_edge("ioc_cti_agent", "mitre_agent")
     workflow.add_edge("mitre_agent", "supervisor")
-    workflow.add_edge("supervisor", END)
+
+    def route_supervisor(state: InvestigationState) -> str:
+        report = state.get("final_report") or {}
+        missing = report.get("missing_evidence", [])
+        attempts = int(state.get("investigation_attempts", 0))
+        if missing and attempts == 1:
+            return "network_agent"
+        return END
+
+    workflow.add_conditional_edges("supervisor", route_supervisor)
 
     return workflow.compile()
 
@@ -60,6 +69,7 @@ def run_investigation(
         "hypotheses": [],
         "ioc_findings": [],
         "mitre_mappings": [],
+        "investigation_attempts": 0,
         "messages": [],
     }
     graph = build_investigation_graph()

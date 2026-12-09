@@ -44,7 +44,13 @@ export function Alerts() {
     const tId = window.setTimeout(() => {
       void load();
     }, 0);
-    return () => window.clearTimeout(tId);
+    const interval = window.setInterval(() => {
+      void load();
+    }, 30000);
+    return () => {
+      window.clearTimeout(tId);
+      window.clearInterval(interval);
+    };
   }, [load]);
 
   const filtered = useMemo(() => {
@@ -66,6 +72,21 @@ export function Alerts() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const openAlertDetails = async (alert: AlertRecord) => {
+    setSelected(alert);
+    if (!alert.is_read) {
+      try {
+        await api.markAlertRead(alert.id);
+        setSelected((prev) => (prev?.id === alert.id ? { ...prev, is_read: true, unread: false } : prev));
+        setAlerts((items) => items.map((item) => item.id === alert.id
+          ? { ...item, is_read: true, unread: false }
+          : item));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     }
   };
 
@@ -138,7 +159,7 @@ export function Alerts() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="ghost" onClick={() => setSelected(a)} title={t('alertsPage.details')}>
+                <Button size="sm" variant="ghost" onClick={() => void openAlertDetails(a)} title={t('alertsPage.details')}>
                   <Eye className="h-4 w-4" />
                 </Button>
                 <select

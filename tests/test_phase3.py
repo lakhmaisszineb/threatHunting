@@ -263,3 +263,18 @@ def test_mode_a_validation(tmp_path):
     for bad in ("../etc", "abcdef123456"):
         assert c.post("/api/investigations/alerts", json={"alerts": [ok_alert], "zeek_job_id": bad}).status_code == 422
     assert c.post("/api/investigations/alerts", json={"alerts": [ok_alert], "source_type": "evil"}).status_code == 422
+
+
+def test_alert_unread_count_and_mark_read_persisted(tmp_path):
+    c = make_client(tmp_path)
+    upload(c, name="read-state.pcap")
+    first = c.get("/api/alerts").json()["items"][0]
+    assert c.get("/api/alerts/unread-count").json()["unread"] >= 1
+    assert c.get("/api/alerts?unread=true").json()["total"] >= 1
+
+    r = c.patch(f"/api/alerts/{first['id']}/read")
+    assert r.status_code == 200
+    assert r.json()["is_read"] is True
+
+    unread = c.get("/api/alerts?unread=true").json()
+    assert all(item["id"] != first["id"] for item in unread["items"])

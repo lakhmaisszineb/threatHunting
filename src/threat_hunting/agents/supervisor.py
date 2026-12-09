@@ -249,8 +249,11 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
         "limitations": limitations,
         "recommendations": recommendations,
     }
+    attempts = int(state.get("investigation_attempts", 0))
+    should_reanalyse = bool(alerts) and bool(missing_evidence) and attempts == 0
     return {
         "final_report": report,
+        "investigation_attempts": attempts + 1 if should_reanalyse else attempts,
         "current_step": "supervisor_completed",
         "messages": ["[supervisor] Rapport structuré créé et résultats validés"],
     }
