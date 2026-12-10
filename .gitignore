@@ -83,3 +83,8 @@ data/database/
 
 
 run.sh
+# Sauvegardes de bases (jamais versionnées)
+*.bak
+*.bak-*
+*.db.*
+data/investigations/*.new
