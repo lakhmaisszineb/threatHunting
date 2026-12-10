@@ -473,8 +473,8 @@ def create_app(
         updated = None
         if body.status is not None:
             updated = store.storage.alerts.set_status(alert_id, body.status)
-        if body.is_read is True:
-            updated = store.storage.alerts.mark_read(alert_id)
+        if body.is_read is not None:
+            updated = store.storage.alerts.mark_read(alert_id, body.is_read)
         if updated is None:
             existing = store.storage.alerts.get(alert_id)
             if existing is None:
@@ -960,27 +960,16 @@ def create_app(
 
     @app.post("/api/mitre/refresh", dependencies=[Depends(require_api_key)])
     def refresh_mitre():
-        import requests
-        from threat_hunting.core.mitre_data import STIX_URL, load_attack_index
+        from threat_hunting.agents.mitre import refresh_mitre_index
+        from threat_hunting.core.mitre_data import refresh_stix
 
-        dest = Path(config.MITRE_STIX_PATH)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        temp = dest.with_suffix(dest.suffix + ".download")
         try:
-            with requests.get(STIX_URL, stream=True, timeout=60) as response:
-                response.raise_for_status()
-                with temp.open("wb") as out:
-                    for chunk in response.iter_content(1 << 20):
-                        if chunk:
-                            out.write(chunk)
-            temp.replace(dest)
-            index = load_attack_index(dest)
-            from threat_hunting.agents.mitre import refresh_mitre_index
-            refresh_mitre_index()
-            return {"refreshed": True, "techniques_loaded": len(index)}
+            index = refresh_stix(config.MITRE_STIX_PATH)
         except Exception as exc:
-            temp.unlink(missing_ok=True)
-            raise HTTPException(502, f"Actualisation MITRE impossible : {type(exc).__name__}: {exc}") from None
+            logger.warning("MITRE refresh failed", exc_info=True)
+            raise HTTPException(502, f"Actualisation MITRE impossible ({type(exc).__name__}) ; données précédentes conservées.") from None
+        refresh_mitre_index()
+        return {"refreshed": True, "techniques_loaded": len(index)}
 
     #  Threat Intelligence & flux locaux
     @app.get("/api/intel/iocs", dependencies=[Depends(require_api_key)])
@@ -1048,7 +1037,7 @@ def create_app(
     def supported_formats():
         return {
             "formats": [
-                {"name": "pcap", "supported": True, "extensions": [".pcap", "pcapng"]},
+                {"name": "pcap", "supported": True, "extensions": [".pcap", ".pcapng"]},
                 {"name": "zeek", "supported": True, "extensions": [".log", ".json", ".jsonl"]},
                 {"name": "suricata", "supported": True, "extensions": [".json", ".jsonl", ".eve"]},
                 {"name": "firewall", "supported": True, "extensions": [".json", ".jsonl", ".csv"]},

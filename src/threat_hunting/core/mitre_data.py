@@ -7,6 +7,7 @@ lancements suivants. Téléchargement : `python scripts/download_mitre.py`.
 """
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -69,3 +70,51 @@ def load_attack_index(stix_path: str | Path, cache_path: str | Path | None = Non
     except (OSError, orjson.JSONDecodeError) as e:
         logger.warning("Données MITRE illisibles (%s)", e)
     return {}
+
+MIN_TECHNIQUES = 400     # le bundle Enterprise en compte plus de 600
+
+
+def _validate_bundle(path: Path) -> None:
+    bundle = orjson.loads(path.read_bytes())
+    if not isinstance(bundle, dict) or bundle.get("type") != "bundle" or not isinstance(bundle.get("objects"), list):
+        raise ValueError("Le fichier téléchargé n'est pas un bundle STIX.")
+    if not all(isinstance(o, dict) and o.get("type") and o.get("id") for o in bundle["objects"]):
+        raise ValueError("Objets STIX incomplets dans le bundle.")
+
+
+def refresh_stix(dest: str | Path, url: str = STIX_URL, min_techniques: int | None = None) -> dict[str, Any]:
+    """Télécharge, valide et indexe dans des fichiers temporaires ; ne remplace qu'après succès."""
+    import requests
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cache = dest.with_name("attack_index.json")
+    temp, temp_cache, backup = (p.with_name(p.name + s) for p, s in
+                                ((dest, ".download"), (cache, ".new"), (dest, ".previous")))
+    try:
+        with requests.get(url, stream=True, timeout=60) as response:
+            response.raise_for_status()
+            with temp.open("wb") as out:
+                for chunk in response.iter_content(1 << 20):
+                    out.write(chunk)
+        _validate_bundle(temp)
+        index = build_index(temp)
+        required = MIN_TECHNIQUES if min_techniques is None else min_techniques
+        if len(index) < max(1, required):
+            raise ValueError(f"Bundle incomplet : {len(index)} technique(s).")
+        temp_cache.write_bytes(orjson.dumps(index))
+        had_previous = dest.exists()
+        if had_previous:
+            os.replace(dest, backup)
+        try:
+            os.replace(temp, dest)
+            os.replace(temp_cache, cache)    # écrit après le STIX : mtime plus récent ou égal
+            os.utime(cache)
+        except OSError:
+            if had_previous:
+                os.replace(backup, dest)
+            raise
+        return index
+    finally:
+        for leftover in (temp, temp_cache, backup):
+            leftover.unlink(missing_ok=True)

@@ -559,6 +559,8 @@ class SqliteInvestigationRepo:
                 return
             c.execute("INSERT OR REPLACE INTO investigation_reports(investigation_id, report_json) VALUES (?,?)",
                       (inv_id, dumps(report)))
+            previous = c.execute("SELECT id, rule, description, status, is_read, read_at FROM alerts "
+                                 "WHERE investigation_id=?", (inv_id,)).fetchall()
             c.execute("DELETE FROM alerts WHERE investigation_id=?", (inv_id,))
             ts = now_iso()
             recs = report.get("recommendations") if isinstance(report.get("recommendations"), list) else []
@@ -568,6 +570,10 @@ class SqliteInvestigationRepo:
                 [(f"{inv_id}-{i:04d}", inv_id, str(a.get("severity", "low")), _alert_title(a),
                   str(a.get("description") or ""), a.get("behavior"), a.get("rule"),
                   dumps(a.get("recommended_steps") or recs), dumps(a), ts, ts) for i, a in enumerate(alerts)])
+
+            c.executemany(
+                "UPDATE alerts SET status=?, is_read=?, read_at=? WHERE id=? AND rule IS ? AND description=?",
+                [(p["status"], p["is_read"], p["read_at"], p["id"], p["rule"], p["description"]) for p in previous])
 
         def fn(rec: dict) -> None:
             rec.update(status="completed", current_step=None, alert_count=len(report.get("alerts", [])),
@@ -679,11 +685,11 @@ class SqliteAlertRepo:
         row = self.db.read().execute("SELECT COUNT(*) AS n FROM alerts WHERE is_read=0").fetchone()
         return int(row["n"] if row else 0)
 
-    def mark_read(self, alert_id: str) -> dict | None:
+    def mark_read(self, alert_id: str, read: bool = True) -> dict | None:
         ts = now_iso()
         with self.db.transaction() as c:
-            if c.execute("UPDATE alerts SET is_read=1, read_at=?, updated_at=? WHERE id=?",
-                         (ts, ts, alert_id)).rowcount == 0:
+            if c.execute("UPDATE alerts SET is_read=?, read_at=CASE WHEN ? THEN COALESCE(read_at, ?) END, "
+                         "updated_at=? WHERE id=?", (int(read), int(read), ts, ts, alert_id)).rowcount == 0:
                 return None
         return self.get(alert_id)
 

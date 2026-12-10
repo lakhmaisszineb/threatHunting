@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from threat_hunting.connectors.base import ConnectorError
@@ -35,8 +35,10 @@ class ContinuousMonitor:
         min_trigger_score: float = 0.6,
         min_correlated_alerts: int = 1,
         batch_limit: int = 1000,
+        cooldown_seconds: int = 3600,
     ):
         self.storage = storage
+        self.cooldown_seconds = max(0, int(cooldown_seconds))
         self.investigation_store = investigation_store
         self.detection_config_provider = detection_config_provider
         self.ingestion = IngestionService(storage)
@@ -147,6 +149,16 @@ class ContinuousMonitor:
                 (WATERMARK_KEY, value),
             )
 
+    def _recently_investigated(self, dedup_key: str) -> bool:
+        """Même entité et mêmes règles déjà enquêtées avec succès pendant le délai de garde."""
+        since = datetime.now(timezone.utc) - timedelta(seconds=self.cooldown_seconds)
+        rows = self.storage.db.read().execute(
+            "SELECT created_at FROM investigations WHERE dedup_key=? AND status='completed'", (dedup_key,)
+        ).fetchall()
+        return any(
+            datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00")) >= since for r in rows
+        )
+
     def tick(self) -> dict[str, Any]:
         """Exécute un cycle : collecte -> détection incrémentale -> corrélation -> déclenchement borné."""
         poll_stats = self._poll_sources()
@@ -190,6 +202,9 @@ class ContinuousMonitor:
 
             dedup_basis = f"monitor:{group['entity']}:{'+'.join(group['rules'])}"
             dedup_key = hashlib.sha256(dedup_basis.encode("utf-8")).hexdigest()[:24]
+            if self._recently_investigated(dedup_key):
+                suppressed += 1
+                continue
             source_meta = {
                 "type": "continuous_monitoring",
                 "entity": group["entity"],
