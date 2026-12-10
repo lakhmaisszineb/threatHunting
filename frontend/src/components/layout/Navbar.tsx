@@ -23,7 +23,7 @@ import { KonanLogo } from '@/components/brand/KonanLogo';
 import { Badge } from '@/components/ui/Badge';
 import { useTheme } from '@/hooks/useTheme';
 import { changeLanguage } from '@/i18n';
-import { api } from '@/services/api';
+import { ALERTS_CHANGED, api } from '@/services/api';
 import type { AlertRecord } from '@/types';
 
 const NAV_LINKS = [
@@ -56,14 +56,15 @@ export function Navbar() {
       try {
         const [h, a, unread] = await Promise.all([
           api.getHealth(),
-          api.getAlerts({ unread: true, limit: 5 }).catch(() => ({ total: 0, items: [] })),
-          api.getUnreadAlertCount().catch(() => ({ unread: 0, count: 0 })),
+          // null en cas d'échec : on garde le dernier état connu au lieu d'afficher zéro
+          api.getAlerts({ unread: true, limit: 5 }).catch(() => null),
+          api.getUnreadAlertCount().catch(() => null),
         ]);
         if (!active) return;
         setApiOnline(h.status === 'ok');
         setApiVersion(h.version);
-        setOpenAlerts(a.items);
-        setOpenAlertCount(unread.unread ?? unread.count ?? 0);
+        if (a) setOpenAlerts(a.items);
+        if (unread) setOpenAlertCount(unread.unread ?? unread.count ?? 0);
       } catch {
         if (!active) return;
         setApiOnline(false);
@@ -71,7 +72,9 @@ export function Navbar() {
     };
     const initTimer = window.setTimeout(check, 0);
     const interval = window.setInterval(check, 30000);
+    window.addEventListener(ALERTS_CHANGED, check);
     return () => {
+      window.removeEventListener(ALERTS_CHANGED, check);
       active = false;
       window.clearTimeout(initTimer);
       window.clearInterval(interval);

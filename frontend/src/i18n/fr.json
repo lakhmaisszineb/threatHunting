@@ -208,6 +208,10 @@
     "rawEvent": "Événement Brut"
   },
   "alertsPage": {
+    "readFilter": "État de lecture",
+    "allRead": "Toutes les alertes",
+    "unread": "Non lues",
+    "read": "Lues",
     "title": "Alertes de Sécurité",
     "subtitle": "Examinez les comportements détectés, les preuves associées et triez les statuts.",
     "searchPlaceholder": "Rechercher règle, IP, description...",

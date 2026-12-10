@@ -41,6 +41,13 @@ function query(params?: Record<string, string | number | boolean | undefined>) {
   return search ? `?${search}` : '';
 }
 
+export const ALERTS_CHANGED = 'konan:alerts-changed';
+
+function notifyAlertsChanged<T>(value: T): T {
+  window.dispatchEvent(new Event(ALERTS_CHANGED));
+  return value;
+}
+
 export const api = {
   getHealth: () => fetchApi<HealthResponse>('/health'),
   getStats: () => fetchApi<StatsResponse>('/stats'),
@@ -52,13 +59,13 @@ export const api = {
     fetchApi<{ total: number; items: AlertRecord[] }>(`/alerts${query(params)}`),
   getUnreadAlertCount: () => fetchApi<{ unread: number; count: number }>('/alerts/unread-count'),
   markAlertRead: (id: string) =>
-    fetchApi<Record<string, unknown>>(`/alerts/${id}/read`, { method: 'PATCH' }),
+    fetchApi<Record<string, unknown>>(`/alerts/${id}/read`, { method: 'PATCH' }).then(notifyAlertsChanged),
   updateAlertStatus: (id: string, status: AlertStatus) =>
     fetchApi<Record<string, unknown>>(`/alerts/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
-    }),
+    }).then(notifyAlertsChanged),
 
   getInvestigations: (params?: { mode?: string; status?: string; severity?: string; q?: string; limit?: number; offset?: number }) =>
     fetchApi<{ total: number; items: InvestigationRecord[] }>(`/investigations${query(params)}`),

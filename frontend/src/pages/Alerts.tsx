@@ -21,6 +21,7 @@ export function Alerts() {
   const [status, setStatus] = useState('');
   const [behavior, setBehavior] = useState('');
   const [search, setSearch] = useState('');
+  const [readState, setReadState] = useState('');
   const [selected, setSelected] = useState<AlertRecord | null>(null);
   const [error, setError] = useState('');
 
@@ -30,6 +31,7 @@ export function Alerts() {
         severity: severity || undefined,
         status: status || undefined,
         behavior: behavior || undefined,
+        unread: readState ? readState === 'unread' : undefined,
         limit: 200,
       });
       setAlerts(res.items);
@@ -38,7 +40,7 @@ export function Alerts() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [severity, status, behavior]);
+  }, [severity, status, behavior, readState]);
 
   useEffect(() => {
     const tId = window.setTimeout(() => {
@@ -97,7 +99,7 @@ export function Alerts() {
         <p className="mt-1 text-sm text-[var(--text-muted)]">{t('alertsPage.subtitle')}</p>
       </header>
 
-      <div className="soc-card grid gap-3 p-4 md:grid-cols-5">
+      <div className="soc-card grid gap-3 p-4 md:grid-cols-6">
         <label className="relative md:col-span-2">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
           <input
@@ -107,6 +109,16 @@ export function Alerts() {
             className="soc-input w-full pl-9"
           />
         </label>
+        <select
+          value={readState}
+          onChange={(e) => setReadState(e.target.value)}
+          className="soc-select"
+          aria-label={t('alertsPage.readFilter')}
+        >
+          <option value="">{t('alertsPage.allRead')}</option>
+          <option value="unread">{t('alertsPage.unread')}</option>
+          <option value="read">{t('alertsPage.read')}</option>
+        </select>
         <select value={severity} onChange={(e) => setSeverity(e.target.value)} className="soc-select">
           <option value="">{t('events.allSeverities')}</option>
           {['critical', 'high', 'medium', 'low'].map((v) => (

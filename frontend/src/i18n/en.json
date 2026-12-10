@@ -208,6 +208,10 @@
     "rawEvent": "Raw Event"
   },
   "alertsPage": {
+    "readFilter": "Read state",
+    "allRead": "All alerts",
+    "unread": "Unread",
+    "read": "Read",
     "title": "Security Alerts",
     "subtitle": "Review detected behaviors, inspect supporting evidence, and triage alert status.",
     "searchPlaceholder": "Search rule, IP, description...",
