@@ -80,3 +80,6 @@ data/database/
 *.db-wal
 *.sqlite
 *.sqlite3
+
+
+run.sh
