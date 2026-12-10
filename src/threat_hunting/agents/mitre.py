@@ -11,6 +11,7 @@ from threat_hunting import config
 from threat_hunting.agents.state import InvestigationState
 from threat_hunting.core.constants import FIELD_DST_IP, FIELD_SRC_IP, ZEEK_CONN, ZEEK_KEY
 from threat_hunting.core.mitre_data import load_attack_index
+from threat_hunting.core.rag import retrieve_knowledge
 
 CONF_ORDER = ["low", "medium", "high"]
 _MITRE_INDEX_CACHE: dict[str, Any] = {}
@@ -63,7 +64,13 @@ def mitre_mapping_agent(state: InvestigationState) -> dict[str, Any]:
     seen: set[tuple[str, str | None]] = set()
     skipped = 0
 
-    for alert in state.get("alerts", []):
+    analyses = (state.get("network_analysis") or {}).get("analyses", [])
+    for alert_index, alert in enumerate(state.get("alerts", [])):
+        analysis = analyses[alert_index] if alert_index < len(analyses) else {}
+        verdict = analysis.get("verdict")
+        if verdict == "refuted":          # le comportement est contredit : aucun mapping
+            skipped += 1
+            continue
         for tid, ceiling, why in _candidates(alert, zeek):
             key = (tid, alert.get("src_ip"))
             if key in seen:
@@ -86,7 +93,12 @@ def mitre_mapping_agent(state: InvestigationState) -> dict[str, Any]:
                 "source_rule": alert.get("rule"),
                 "source_ip": alert.get("src_ip"),
                 "evidence_status": "supported_behavior_not_confirmed_attack",
-                "confidence": _cap(alert.get("confidence"), ceiling),
+                "confidence": _cap(
+                    alert.get("confidence"), "low" if verdict in ("inconclusive", "mixed") else ceiling
+                ),
+                "network_verdict": verdict or "not_analysed",
+                "supporting_evidence": analysis.get("supporting_evidence", []),
+                "knowledge_references": retrieve_knowledge(f"{tid} {alert.get('rule')}", limit=2),
             })
 
     note = "" if index else " ; STIX absent (python scripts/download_mitre.py)"

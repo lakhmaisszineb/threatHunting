@@ -16,14 +16,16 @@ class InvestigationState(TypedDict):
     alerts: List[Dict[str, Any]]
 
     # Travaux des agents
-    hypotheses: Annotated[List[Dict[str, Any]], operator.add]
+    # Chaque agent renvoie sa liste complète et dédoublonnée : un rejeu remplace, n'ajoute pas.
+    hypotheses: List[Dict[str, Any]]
     network_analysis: Optional[Dict[str, Any]]
-    ioc_findings: Annotated[List[Dict[str, Any]], operator.add]
-    mitre_mappings: Annotated[List[Dict[str, Any]], operator.add]
+    ioc_findings: List[Dict[str, Any]]
+    mitre_mappings: List[Dict[str, Any]]
 
     # Contrôle
     current_step: str
     investigation_attempts: int
+    reanalysis_targets: List[int]  # index des alertes à réexaminer en portée élargie
     messages: Annotated[List[str], operator.add]
 
     # Rapport final

@@ -54,3 +54,39 @@ EXTRA_HYPOTHESES = {
         "evidence_to_collect": ["La nature des données transférées", "L'autorisation du transfert", "Le destinataire"],
     },
 }
+
+# Explications concurrentes, ajoutées seulement quand le signal est réellement ambigu.
+ALTERNATIVE_HYPOTHESES = {
+    "high_failed_connections": {
+        "kind": "service_unavailable",
+        "title": "Un service indisponible ou filtré pourrait expliquer les échecs",
+        "description": "Des tentatives répétées vers une même cible arrêtée ou filtrée produisent le même taux d'échec.",
+        "evidence_to_collect": ["La disponibilité du service ciblé", "Les règles de pare-feu récentes"],
+        "refutation_criteria": "Les échecs sont répartis sur plusieurs hôtes ou ports.",
+    },
+    "possible_beaconing": {
+        "kind": "untestable_alternative",
+        "title": "Un service légitime périodique pourrait expliquer les connexions",
+        "description": "Mise à jour, supervision ou heartbeat applicatif présentent la même régularité.",
+        "evidence_to_collect": ["Le processus émetteur", "Le propriétaire de la destination"],
+        "refutation_criteria": "Non décidable à partir du réseau seul : journaux de l'hôte nécessaires.",
+    },
+    "possible_data_exfiltration": {
+        "kind": "untestable_alternative",
+        "title": "Un transfert autorisé (sauvegarde, synchronisation) pourrait expliquer le volume",
+        "description": "Une sauvegarde cloud produit la même asymétrie de volume.",
+        "evidence_to_collect": ["La planification des sauvegardes", "L'autorisation du destinataire"],
+        "refutation_criteria": "Non décidable à partir du réseau seul : validation métier nécessaire.",
+    },
+}
+
+REFUTATION_CRITERIA = {
+    "possible_port_scan": "Au moins 5 connexions observées mais 2 ports de destination au maximum.",
+    "possible_host_scan": "Au moins 5 connexions observées mais 2 hôtes au maximum.",
+    "connection_burst": "Pic de connexions inférieur à la moitié du seuil.",
+    "high_failed_connections": "Taux d'échec inférieur à 20 % sur au moins 5 connexions.",
+    "possible_beaconing": "Intervalles irréguliers (coefficient de variation > 0,5).",
+    "possible_dns_tunneling": "Moins de 5 sous-domaines distincts malgré au moins 5 requêtes.",
+    "suspicious_outbound_port": "Aucune connexion vers le port signalé parmi au moins 5.",
+    "possible_data_exfiltration": "Volume reçu supérieur au volume envoyé.",
+}

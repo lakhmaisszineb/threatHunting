@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from threat_hunting.agents.ioc_cti import _add_context
 from threat_hunting.agents.llm import generate_summary_note, is_llm_active
 from threat_hunting.agents.state import InvestigationState
 
@@ -43,9 +44,14 @@ def _check_consistency(state: InvestigationState) -> list[dict[str, str]]:
         if not has_network_ev:
             checks.append({"code": "alert_without_evidence", "level": "warning",
                            "message": f"Alerte {a.get('alert_rule')} ({a.get('source_ip')}) : aucun événement correspondant dans les données chargées."})
-    if len(state.get("hypotheses", [])) != len(alerts):
+    covered = {h.get("alert_index", i) for i, h in enumerate(state.get("hypotheses", []))}
+    if len(covered) != len(alerts):
         checks.append({"code": "hypothesis_mismatch", "level": "warning",
-                       "message": f"{len(alerts)} alerte(s) mais {len(state.get('hypotheses', []))} hypothèse(s)."})
+                       "message": f"{len(alerts)} alerte(s) mais {len(covered)} couverte(s) par une hypothèse."})
+    for a in analyses:
+        if a.get("verdict") in ("mixed", "refuted"):
+            checks.append({"code": f"evidence_{a['verdict']}", "level": "warning",
+                           "message": f"Alerte {a.get('alert_rule')} ({a.get('source_ip')}) : {a.get('conclusion')}"})
 
     alert_ips = {a.get(k) for a in alerts for k in ("src_ip", "dst_ip")}
     for ioc in state.get("ioc_findings", []):
@@ -95,6 +101,10 @@ def _build_conclusion(state: InvestigationState, cti: dict[str, Any]) -> tuple[s
     if not analyses:
         return "Des alertes existent, mais les données réseau associées sont insuffisantes.", "low"
 
+    refuted = {i for i, a in enumerate(analyses) if a.get("verdict") == "refuted"}
+    alerts = [a for i, a in enumerate(alerts) if i not in refuted]
+    if not alerts:
+        return "Les événements corrélés contredisent les comportements signalés.", "low"
     behaviors_per_ip = defaultdict(set)
     for a in alerts:
         behaviors_per_ip[a.get("src_ip")].add(a.get("behavior") or a.get("rule"))
@@ -126,7 +136,8 @@ def _categorize_findings(
     confirmed_findings: list[dict[str, Any]] = []
     suspicious_observations: list[dict[str, Any]] = []
 
-    for alert in alerts:
+    for index, alert in enumerate(alerts):
+        verdict = analyses[index].get("verdict") if index < len(analyses) else None
         ev = evidence_by_rule_ip.get((alert.get("rule"), alert.get("src_ip")), {})
         has_network = any(
             ev.get(k)
@@ -141,9 +152,10 @@ def _categorize_findings(
             "dst_ip": alert.get("dst_ip"),
             "description": alert.get("description"),
             "has_network_evidence": has_network,
+            "network_verdict": verdict,
             "ioc_corroborated": ioc_corroborated,
         }
-        if has_network and ioc_corroborated and alert.get("confidence") == "high":
+        if verdict == "supported" and ioc_corroborated and alert.get("confidence") == "high":
             confirmed_findings.append(entry)
         else:
             suspicious_observations.append(entry)
@@ -157,7 +169,7 @@ def _categorize_findings(
             "evidence_to_collect": h.get("evidence_to_collect", []),
         }
         for h in hypotheses
-        if h.get("status", "open") == "open"
+        if h.get("status") != "refuted"      # "supported" n'est pas "confirmé"
     ]
 
     missing_evidence = [c["message"] for c in checks]
@@ -174,6 +186,7 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
     iocs = state.get("ioc_findings", [])
     hypotheses = state.get("hypotheses", [])
     analyses = (state.get("network_analysis") or {}).get("analyses", [])
+    _add_context(iocs, state)      # statuts d'hypothèses éventuellement révisés
     cti = _cti_summary(iocs)
     conclusion, confidence = _build_conclusion(state, cti)
     behaviors = _group_behaviors(alerts)
@@ -239,6 +252,7 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
         "suspicious_behaviors": behaviors,
         "alerts": alerts,
         "hypotheses": hypotheses,
+        "refuted_hypotheses": [h for h in hypotheses if h.get("status") == "refuted"],
         "network_analysis": state.get("network_analysis", {}),
         "ioc_findings": iocs,
         "cti_summary": cti,
@@ -249,11 +263,17 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
         "limitations": limitations,
         "recommendations": recommendations,
     }
+    # Nouvelle passe uniquement si elle peut apporter des événements non encore examinés.
     attempts = int(state.get("investigation_attempts", 0))
-    should_reanalyse = bool(alerts) and bool(missing_evidence) and attempts == 0
+    targets = [] if attempts else [
+        i for i, a in enumerate(analyses)
+        if a.get("verdict") in ("inconclusive", "mixed")
+        and a.get("correlation", {}).get("unexamined_events", 0) > 0
+    ]
     return {
         "final_report": report,
-        "investigation_attempts": attempts + 1 if should_reanalyse else attempts,
+        "investigation_attempts": 1 if targets else attempts,
+        "reanalysis_targets": targets if targets else state.get("reanalysis_targets", []),
         "current_step": "supervisor_completed",
-        "messages": ["[supervisor] Rapport structuré créé et résultats validés"],
+        "messages": [f"[supervisor] Rapport créé ; {len(targets)} alerte(s) à réexaminer"],
     }

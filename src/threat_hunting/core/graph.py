@@ -23,19 +23,21 @@ def build_investigation_graph():
 
     workflow.set_entry_point("hypothesis_agent")
     workflow.add_edge("hypothesis_agent", "network_agent")
-    workflow.add_edge("network_agent", "ioc_cti_agent")
+    # Une 2e passe n'élargit que la corrélation : les IOC (extraits de toutes les
+    # données) ne changent pas, on ne rejoue donc pas les requêtes CTI.
+    def route_network(state: InvestigationState) -> str:
+        return "mitre_agent" if state.get("reanalysis_targets") else "ioc_cti_agent"
+
+    workflow.add_conditional_edges("network_agent", route_network, ["mitre_agent", "ioc_cti_agent"])
     workflow.add_edge("ioc_cti_agent", "mitre_agent")
     workflow.add_edge("mitre_agent", "supervisor")
 
     def route_supervisor(state: InvestigationState) -> str:
-        report = state.get("final_report") or {}
-        missing = report.get("missing_evidence", [])
-        attempts = int(state.get("investigation_attempts", 0))
-        if missing and attempts == 1:
+        if state.get("reanalysis_targets") and int(state.get("investigation_attempts", 0)) == 1:
             return "network_agent"
         return END
 
-    workflow.add_conditional_edges("supervisor", route_supervisor)
+    workflow.add_conditional_edges("supervisor", route_supervisor, ["network_agent", END])
 
     return workflow.compile()
 
@@ -84,6 +86,6 @@ def run_investigation(
         if agent:
             on_progress(agent, "done")
             nxt = AGENT_ORDER.index(agent) + 1
-            if nxt < len(AGENT_ORDER):
+            if nxt < len(AGENT_ORDER) and not state.get("reanalysis_targets"):
                 on_progress(AGENT_ORDER[nxt], "running")
     return final

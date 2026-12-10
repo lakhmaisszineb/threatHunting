@@ -1,6 +1,7 @@
 """Extraction d'IOC (IP, domaines, URL, empreintes) et enrichissement CTI (local + VirusTotal/ThreatFox optionnels)."""
 
 import ipaddress
+import logging
 import re
 from typing import Any
 
@@ -17,6 +18,8 @@ from threat_hunting.core.constants import (
     ZEEK_SSL,
 )
 from threat_hunting.tools.local_ioc import LocalIOCFeedStore
+
+logger = logging.getLogger(__name__)
 
 HASH_RE = re.compile(r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$")
 URL_RE = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
@@ -76,16 +79,24 @@ class _CompositeProvider:
 
     def __init__(self, providers: list[Any]):
         self.providers = providers
+        self._disabled: list[Any] = []
 
     def lookup(self, ioc_type: str, value: str) -> dict[str, Any]:
         last: dict[str, Any] = {"status": "not_found"}
+        blocked: dict[str, Any] | None = None
         for prov in self.providers:
+            if prov in self._disabled:      # quota ou clé en défaut : on ne l'interroge plus
+                continue
             res = prov.lookup(ioc_type, value)
             if res.get("status") == "enriched":
                 return res
             if res.get("status") in ("rate_limited", "auth_error"):
-                return res
+                self._disabled.append(prov)
+                blocked = res
+                continue
             last = res
+        if blocked and len(self._disabled) == len(self.providers):
+            return blocked
         return last
 
 
@@ -119,9 +130,11 @@ def _priority(finding: dict[str, Any], alerts: list[dict[str, Any]]) -> int:
     ips = {a.get(k) for a in alerts for k in ("src_ip", "dst_ip")}
     parents = {a.get("evidence", {}).get("parent_domain") for a in alerts}
     value = finding["value"]
-    if value in ips or value in parents:
+    if finding.get("hypothesis_status") == "supported":
         return 0
-    return 1
+    if value in ips or value in parents:
+        return 1
+    return 2
 
 
 def _enrich(
@@ -156,7 +169,11 @@ def _enrich(
             f["cti_status"] = "skipped_limit"
         else:
             budget -= 1
-            res = provider.lookup(f["type"], f["value"])
+            try:
+                res = provider.lookup(f["type"], f["value"])
+            except Exception:  # noqa: BLE001 - un fournisseur en panne ne doit pas arrêter l'enquête
+                logger.warning("Fournisseur CTI indisponible", exc_info=True)
+                res = {"status": "unavailable"}
             f["cti_status"] = res["status"]
             if res["status"] == "enriched":
                 f["cti_sources"].append(res["provider"])
@@ -166,6 +183,33 @@ def _enrich(
                 halted = res["status"]       # inutile d'insister : on évite de brûler le quota
         counts[f["cti_status"]] = counts.get(f["cti_status"], 0) + 1
     return counts
+
+
+def _add_context(findings: list[dict[str, Any]], state: InvestigationState) -> None:
+    """Rattache chaque IOC aux hypothèses et aux alertes qui le concernent."""
+    alerts = state.get("alerts", [])
+    rank = {"supported": 3, "inconclusive": 2, "open": 1, "refuted": 0}
+    for finding in findings:
+        related = []
+        for hyp in state.get("hypotheses", []):
+            index = hyp.get("alert_index")
+            if index is None or index >= len(alerts) or hyp.get("kind", "primary") != "primary":
+                continue
+            alert = alerts[index]
+            if finding["value"] in (alert.get("src_ip"), alert.get("dst_ip"),
+                                    (alert.get("evidence") or {}).get("parent_domain")):
+                related.append(hyp)
+        if related:
+            finding["related_hypotheses"] = [h["id"] for h in related]
+            finding["hypothesis_status"] = max((h["status"] for h in related), key=lambda s: rank.get(s, 0))
+
+
+def _assessment(finding: dict[str, Any]) -> str:
+    """Un résultat de recherche n'est pas un verdict : on les distingue explicitement."""
+    if finding["cti_status"] == "enriched":
+        verdict = (finding.get("cti") or {}).get("verdict")
+        return "reported_by_source" if verdict in ("malicious", "suspicious") else "no_threat_reported"
+    return "no_match" if finding["cti_status"] == "not_found" else "not_assessed"
 
 
 def ioc_cti_agent(state: InvestigationState) -> dict[str, Any]:
@@ -224,7 +268,10 @@ def ioc_cti_agent(state: InvestigationState) -> dict[str, Any]:
             _add_ioc(findings, url, "url", f"alerts[{alert_index}].description", source_ip=src_ip)
 
     ioc_findings = list(findings.values())
+    _add_context(ioc_findings, state)
     counts = _enrich(ioc_findings, state.get("alerts", []), _default_provider(), _local_store())
+    for finding in ioc_findings:
+        finding["assessment"] = _assessment(finding)
     return {
         "ioc_findings": ioc_findings,
         "current_step": "ioc_cti_completed",

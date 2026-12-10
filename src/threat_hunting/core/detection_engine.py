@@ -253,6 +253,7 @@ class DetectionEngine:
         for a in self.base.detect(normalized_data):
             meta = BASE_META.get(a["rule"], {})
             alerts.append({**a, "behavior": meta.get("behavior", "other"),
+                           "thresholds": dict(self.base.config),
                            "confidence": _confidence(a.get("score", 0)),
                            "criteria": meta.get("criteria", ""),
                            "limitations": meta.get("limitations", [])})

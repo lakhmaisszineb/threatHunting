@@ -4,6 +4,7 @@ from collections import Counter
 from typing import Any
 
 from threat_hunting.agents.state import InvestigationState
+from threat_hunting.core.evidence import correlate, evaluate
 from threat_hunting.core.constants import (
     FIELD_CONN_STATE,
     FIELD_DST_IP,
@@ -30,7 +31,9 @@ def _events_for_ip(events: list[dict[str, Any]], ip: str | None) -> list[dict[st
     ]
 
 
-def _analyze_alert(alert: dict[str, Any], zeek: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+def _analyze_alert(
+    alert: dict[str, Any], zeek: dict[str, list[dict[str, Any]]], expanded: bool = False
+) -> dict[str, Any]:
     """Construit une analyse courte et fondée sur les événements disponibles."""
     source_ip = alert.get("src_ip") or alert.get("dst_ip")
     connections = _events_for_ip(zeek.get(ZEEK_CONN, []), source_ip)
@@ -66,36 +69,100 @@ def _analyze_alert(alert: dict[str, Any], zeek: dict[str, list[dict[str, Any]]])
         "connection_states": dict(states),
     }
 
+    selected = correlate(alert, zeek, expanded)
+    result = evaluate(alert, selected)
+    verdict = result["verdict"]
     total_hits = len(connections) + len(dns_events) + len(http_events) + len(ssl_events) + len(notice_events)
     if total_hits == 0:
         conclusion = "Aucun événement de connexion correspondant n'a été trouvé dans les données chargées."
         confidence = "low"
     else:
-        conclusion = "Les événements disponibles soutiennent le comportement détecté, sans confirmer une compromission."
-        confidence = "medium"
+        conclusion = {
+            "supported": "Les événements corrélés soutiennent le comportement détecté, sans confirmer une compromission.",
+            "refuted": "Les événements corrélés contredisent le comportement supposé.",
+            "mixed": "Les éléments favorables et contraires se contredisent.",
+            "inconclusive": "Les événements disponibles ne permettent ni de soutenir ni de réfuter le comportement.",
+        }[verdict]
+        confidence = "medium" if verdict == "supported" else "low"
 
     return {
         "alert_rule": alert.get("rule"),
         "source_ip": source_ip,
+        "destination_ip": alert.get("dst_ip"),
         "conclusion": conclusion,
         "confidence": confidence,
+        "verdict": verdict,
+        "supporting_evidence": result["supporting"],
+        "contradicting_evidence": result["contradicting"],
+        "correlation": {
+            "scope": "expanded" if expanded else "strict",
+            "connections": len(selected["conn"]),
+            "dns_queries": len(selected["dns"]),
+            "sessions": selected["sessions"],
+            "unexamined_events": selected["unexamined"],
+        },
         "evidence": evidence,
     }
 
 
+def _update_hypotheses(
+    hypotheses: list[dict[str, Any]], analyses: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Met à jour le statut de chaque hypothèse selon l'analyse de son alerte."""
+    updated = []
+    for hyp in hypotheses:
+        index = hyp.get("alert_index")
+        if index is None or index >= len(analyses):
+            updated.append(hyp)
+            continue
+        analysis = analyses[index]
+        verdict = analysis["verdict"]
+        status = {"supported": "supported", "refuted": "refuted"}.get(verdict, "inconclusive")
+        support, against = analysis["supporting_evidence"], analysis["contradicting_evidence"]
+        kind = hyp.get("kind", "primary")
+        if kind == "untestable_alternative":
+            status, support, against = "inconclusive", [], []
+        elif kind == "service_unavailable":
+            # Échecs concentrés sur une seule cible : panne plausible ; dispersés : sondage.
+            targets = len(analysis["evidence"]["unique_destination_ips"]) * len(
+                analysis["evidence"]["unique_destination_ports"]
+            )
+            concentrated = verdict == "supported" and targets == 1
+            status = "supported" if concentrated else "refuted" if verdict in ("supported", "refuted") else "inconclusive"
+            support, against = (support, []) if concentrated else ([], support or against)
+        elif kind == "primary" and hyp.get("rule") == "high_failed_connections" and verdict == "supported":
+            targets = len(analysis["evidence"]["unique_destination_ips"]) * len(
+                analysis["evidence"]["unique_destination_ports"]
+            )
+            if targets == 1:
+                status = "inconclusive"
+        updated.append({**hyp, "status": status,
+                        "supporting_evidence": support, "contradicting_evidence": against})
+    return updated
+
+
 def network_analysis_agent(state: InvestigationState) -> dict[str, Any]:
-    """Analyse les connexions, DNS, HTTP, SSL, notices, fichiers et événements atypiques liés aux alertes."""
+    """Corrèle les événements, teste les hypothèses et trace les preuves."""
     normalized_data = state.get("normalized_data", {})
     zeek = normalized_data.get(ZEEK_KEY, {})
-    analyses = [_analyze_alert(alert, zeek) for alert in state.get("alerts", [])]
+    attempts = int(state.get("investigation_attempts", 0))
+    targets = set(state.get("reanalysis_targets") or [])
+    previous = (state.get("network_analysis") or {}).get("analyses", [])
+    analyses = [
+        previous[i] if previous and i not in targets and i < len(previous)
+        else _analyze_alert(alert, zeek, expanded=i in targets)
+        for i, alert in enumerate(state.get("alerts", []))
+    ]
 
     return {
         "network_analysis": {
             "analyses": analyses,
             "total_analyzed_alerts": len(analyses),
+            "reanalysed_alerts": sorted(targets),
             "source": normalized_data.get("source", "normalized_zeek_events"),
         },
+        "hypotheses": _update_hypotheses(state.get("hypotheses", []), analyses),
         "current_step": "network_analysis_completed",
-        "investigation_attempts": 2 if int(state.get("investigation_attempts", 0)) == 1 else int(state.get("investigation_attempts", 0)),
-        "messages": [f"[network_agent] {len(analyses)} alerte(s) analysée(s)"],
+        "investigation_attempts": 2 if attempts == 1 else attempts,
+        "messages": [f"[network_agent] {len(targets) or len(analyses)} alerte(s) analysée(s)"],
     }
