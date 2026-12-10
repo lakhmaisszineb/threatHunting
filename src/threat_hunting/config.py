@@ -24,13 +24,19 @@ ZEEK_BIN = os.getenv("ZEEK_BIN", "")          # vide = recherche auto (PATH, /op
 ZEEK_TIMEOUT = int(os.getenv("ZEEK_TIMEOUT", "300"))
 MAX_PCAP_MB = int(os.getenv("MAX_PCAP_MB", "200"))
 
-#  LLM (optionnel : désactivé par défaut tant que LLM_ENABLED != true) 
+#  LLM (optionnel : désactivé par défaut tant que LLM_ENABLED != true)
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or None
+LLM_API_KEY = os.getenv("LLM_API_KEY") or GROQ_API_KEY
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "").strip() or None
 LLM_ENABLED = os.getenv("LLM_ENABLED", "false").lower() == "true"
-if not (GROQ_API_KEY and LLM_ENABLED):
-    logger.info("LLM externe désactivé : les agents tournent en mode déterministe.")
 LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "1200"))
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "15"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
+if not (LLM_API_KEY and LLM_ENABLED):
+    logger.info("LLM externe désactivé : les agents tournent en mode déterministe.")
 
 #  Noms des agents 
 AGENT_SUPERVISOR = "supervisor"

@@ -228,6 +228,17 @@ def test_complete_materializes_alerts_and_alert_status(st):
     assert st.alerts.severity_distribution() == {"medium": 1, "high": 1}
 
 
+def test_mark_all_alerts_read_is_persistent_and_idempotent(st):
+    st.investigations.create("alert_triggered", {}, ["x"], "abababababab")
+    st.investigations.complete("abababababab", REPORT)
+    assert st.alerts.count_unread() == 2
+    assert st.alerts.mark_all_read() == 2
+    assert st.alerts.count_unread() == 0
+    assert st.alerts.mark_all_read() == 0
+    rows, _ = st.alerts.list(AlertFilters(is_read=True))
+    assert len(rows) == 2 and all(row["read_at"] for row in rows)
+
+
 def test_fail_and_delete_cascade(st):
     st.investigations.create("m", {}, ["a"], "cccccccccccc")
     st.investigations.set_step("cccccccccccc", "a", "running")

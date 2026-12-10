@@ -460,6 +460,11 @@ def create_app(
         count = store.storage.alerts.count_unread()
         return {"unread": count, "count": count}
 
+    @app.post("/api/alerts/mark-all-read", dependencies=[Depends(require_api_key)])
+    def mark_all_alerts_read():
+        marked = store.storage.alerts.mark_all_read()
+        return {"marked": marked, "unread": store.storage.alerts.count_unread()}
+
     @app.patch("/api/alerts/{alert_id}/read", dependencies=[Depends(require_api_key)])
     def mark_alert_read(alert_id: str):
         updated = store.storage.alerts.mark_read(alert_id)

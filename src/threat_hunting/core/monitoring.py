@@ -53,15 +53,19 @@ class ContinuousMonitor:
         self._running = False
         self._last_tick_at: str | None = None
         self._last_summary: dict[str, Any] | None = None
+        self._last_error: str | None = None
 
     def status(self) -> dict[str, Any]:
+        active = self._running and self._last_tick_at is not None and self._last_error is None
         return {
-            "running": self._running,
+            "running": active,
             "interval_seconds": self.interval_seconds,
             "min_trigger_score": self.min_trigger_score,
             "min_correlated_alerts": self.min_correlated_alerts,
             "last_tick_at": self._last_tick_at,
             "last_summary": self._last_summary,
+            "last_error": self._last_error,
+            "status": "error" if self._last_error else ("running" if active else "starting" if self._running else "stopped"),
         }
 
     def start(self) -> dict[str, Any]:
@@ -69,6 +73,9 @@ class ContinuousMonitor:
             if self._running:
                 return self.status()
             self._stop_event.clear()
+            self._last_tick_at = None
+            self._last_summary = None
+            self._last_error = None
             self._running = True
             self._thread = threading.Thread(
                 target=self._loop, name="continuous-monitor", daemon=True
@@ -90,7 +97,8 @@ class ContinuousMonitor:
         while not self._stop_event.is_set():
             try:
                 self.tick()
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = f"{type(exc).__name__}: {exc}"[:500]
                 logger.exception("Erreur lors du cycle de surveillance continue")
             self._stop_event.wait(self.interval_seconds)
 
@@ -167,22 +175,25 @@ class ContinuousMonitor:
         # Lire les événements ingérés depuis le dernier cycle (fenêtre bornée)
         c = self.storage.db.read()
         if watermark:
+            # The cursor is `ingested_at,id`, not only a timestamp. SQLite timestamps
+            # have finite precision and several events can legitimately share one.
+            try:
+                cursor_ts, cursor_id = watermark.split("\x00", 1)
+            except ValueError:
+                cursor_ts, cursor_id = watermark, ""
             rows = c.execute(
-                "SELECT * FROM events WHERE ingested_at > ? ORDER BY ingested_at ASC LIMIT ?",
-                (watermark, self.batch_limit),
+                "SELECT * FROM events WHERE ingested_at > ? "
+                "OR (ingested_at = ? AND id > ?) "
+                "ORDER BY ingested_at ASC, id ASC LIMIT ?",
+                (cursor_ts, cursor_ts, cursor_id, self.batch_limit),
             ).fetchall()
         else:
             rows = c.execute(
-                "SELECT * FROM events ORDER BY ingested_at DESC LIMIT ?",
+                "SELECT * FROM events ORDER BY ingested_at ASC, id ASC LIMIT ?",
                 (self.batch_limit,),
             ).fetchall()
-            rows = list(reversed(rows))
 
         events = [self.storage.events._row(r) for r in rows]
-        if events:
-            latest_ingested = max(str(e.get("ingested_at") or "") for e in events)
-            if latest_ingested:
-                self._set_watermark(latest_ingested)
 
         det_cfg = self.detection_config_provider()
         normalized, alerts = DetectionEngine(det_cfg).detect_stored_events(events)
@@ -191,6 +202,7 @@ class ContinuousMonitor:
         triggered_ids: list[str] = []
         suppressed = 0
 
+        processing_failed = False
         for group in correlated:
             qualifies = (
                 group["max_score"] >= self.min_trigger_score
@@ -237,7 +249,15 @@ class ContinuousMonitor:
                 self.investigation_store.complete(inv_id, state["final_report"])
                 triggered_ids.append(inv_id)
             except Exception as exc:  # noqa: BLE001
+                processing_failed = True
                 self.investigation_store.fail(inv_id, f"{type(exc).__name__}: {exc}"[:300])
+
+        # Do not acknowledge a batch before detection and all triggered workflows
+        # have completed. A failed cycle is retried after restart instead of losing
+        # events permanently. The id tie-breaker preserves same-timestamp events.
+        if events and not processing_failed:
+            last = events[-1]
+            self._set_watermark(f"{last.get('ingested_at', '')}\x00{last.get('id', '')}")
 
         summary = {
             **poll_stats,
@@ -249,4 +269,5 @@ class ContinuousMonitor:
         }
         self._last_tick_at = datetime.now(timezone.utc).isoformat()
         self._last_summary = summary
+        self._last_error = None if not processing_failed else "Une ou plusieurs investigations ont échoué ; le curseur sera rejoué."
         return summary

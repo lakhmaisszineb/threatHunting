@@ -161,13 +161,25 @@ export function Navbar() {
               <div className="soc-card absolute right-0 mt-2 w-80 p-3 shadow-xl">
                 <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
                   <span className="text-xs font-semibold">{t('nav.openAlerts')} ({openAlertCount})</span>
-                  <Link
-                    to="/alerts"
-                    onClick={() => setNotifOpen(false)}
-                    className="text-xs font-medium text-konan-purple hover:underline"
-                  >
-                    {t('nav.viewAll')}
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    {openAlertCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void api.markAllAlertsRead().then((result) => {
+                            setOpenAlerts([]);
+                            setOpenAlertCount(result.unread);
+                          });
+                        }}
+                        className="text-[11px] font-medium text-konan-purple hover:underline"
+                      >
+                        {t('nav.markAllRead', 'Mark all as read')}
+                      </button>
+                    )}
+                    <Link to="/alerts" onClick={() => setNotifOpen(false)} className="text-xs font-medium text-konan-purple hover:underline">
+                      {t('nav.viewAll')}
+                    </Link>
+                  </div>
                 </div>
                 {openAlerts.length ? (
                   <div className="space-y-2">

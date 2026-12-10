@@ -693,6 +693,15 @@ class SqliteAlertRepo:
                 return None
         return self.get(alert_id)
 
+    def mark_all_read(self) -> int:
+        """Mark every alert-backed notification as read atomically."""
+        ts = now_iso()
+        with self.db.transaction() as c:
+            return c.execute(
+                "UPDATE alerts SET is_read=1, read_at=COALESCE(read_at, ?), updated_at=? WHERE is_read=0",
+                (ts, ts),
+            ).rowcount
+
     def severity_distribution(self) -> dict[str, int]:
         rows = self.db.read().execute("SELECT severity, COUNT(*) AS n FROM alerts GROUP BY severity")
         return {r["severity"]: r["n"] for r in rows}

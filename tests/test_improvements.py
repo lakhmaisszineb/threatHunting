@@ -124,6 +124,13 @@ def test_rag_ranks_the_right_document_first(query, expected):
     assert retrieve_knowledge(query, limit=1)[0]["id"] == expected
 
 
+def test_rag_returns_vector_metadata_for_semantic_network_query():
+    hit = retrieve_knowledge("periodic outbound command and control beacon", limit=1)[0]
+    assert hit["id"] == "network-beaconing"
+    assert hit["retrieval"] == "vector"
+    assert hit["embedding_dimensions"] == 384
+
+
 def stix(count):
     return {"type": "bundle", "id": "bundle--1", "objects": [
         {"type": "attack-pattern", "id": f"attack-pattern--{i}", "name": f"Technique {i}",

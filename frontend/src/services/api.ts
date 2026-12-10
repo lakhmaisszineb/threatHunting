@@ -60,6 +60,8 @@ export const api = {
   getUnreadAlertCount: () => fetchApi<{ unread: number; count: number }>('/alerts/unread-count'),
   markAlertRead: (id: string) =>
     fetchApi<Record<string, unknown>>(`/alerts/${id}/read`, { method: 'PATCH' }).then(notifyAlertsChanged),
+  markAllAlertsRead: () =>
+    fetchApi<{ marked: number; unread: number }>('/alerts/mark-all-read', { method: 'POST' }).then(notifyAlertsChanged),
   updateAlertStatus: (id: string, status: AlertStatus) =>
     fetchApi<Record<string, unknown>>(`/alerts/${id}`, {
       method: 'PATCH',

@@ -8,11 +8,17 @@ preuves disponibles et peuvent être désactivés sans affecter le workflow.
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import re
 import unicodedata
 from collections import Counter
 from typing import Any
+
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - optional fallback for minimal installs
+    np = None
 
 
 KNOWLEDGE = tuple(
@@ -54,8 +60,63 @@ def _tokens(text: Any) -> list[str]:
     return [w for w in words if len(w) >= 2 and w not in _STOPWORDS]
 
 
+VECTOR_DIMENSIONS = 384
+
+
+def _embedding(text: Any):
+    """Create a small local embedding without downloading a model.
+
+    This is a feature-hashing embedding: deterministic, offline, bounded in RAM,
+    and suitable for the small built-in SOC corpus. It is deliberately isolated
+    behind this function so a sentence-transformers model can be plugged in later.
+    """
+    if np is None:
+        return None
+    vector = np.zeros(VECTOR_DIMENSIONS, dtype=np.float32)
+    tokens = _tokens(text)
+    for token in tokens:
+        digest = hashlib.blake2b(token.encode(), digest_size=8).digest()
+        index = int.from_bytes(digest[:4], "big") % VECTOR_DIMENSIONS
+        sign = 1.0 if digest[4] & 1 else -1.0
+        vector[index] += sign
+    for left, right in zip(tokens, tokens[1:]):
+        digest = hashlib.blake2b(f"{left}:{right}".encode(), digest_size=8).digest()
+        index = int.from_bytes(digest[:4], "big") % VECTOR_DIMENSIONS
+        vector[index] += 0.5 if digest[4] & 1 else -0.5
+    norm = np.linalg.norm(vector)
+    return vector / norm if norm else vector
+
+
+def _vector_retrieve(query: str, candidates: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    if np is None:
+        return []
+    query_vector = _embedding(query)
+    if query_vector is None or not np.any(query_vector):
+        return []
+    scored = []
+    query_tokens = set(_tokens(query))
+    for item in candidates:
+        text = f"{item['id']} {item['title']} {item['text']} {' '.join(map(str, item.get('tags', [])))}"
+        vector = _embedding(text)
+        score = float(np.dot(query_vector, vector)) if vector is not None else 0.0
+        # Exact rule/IOC labels are high-confidence evidence and must outrank
+        # hash collisions or broad semantic neighbours.
+        exact = query_tokens & set(_tokens(f"{item['id']} {' '.join(map(str, item.get('tags', [])))}"))
+        score += 0.75 * len(exact)
+        if score > 0:
+            scored.append((score, item))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
+    return [dict(item, relevance=round(score, 3), retrieval="vector", embedding_dimensions=VECTOR_DIMENSIONS)
+            for score, item in scored[:limit]]
+
+
 def retrieve_knowledge(query: str, limit: int = 5, mitre_index: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Classement lexical BM25 (aucun embedding). Les tags comptent triple."""
+    """Semantic local vector retrieval with deterministic BM25 fallback.
+
+    The vector path has no network/model download requirement and is bounded to
+    384 dimensions. BM25 remains available when NumPy is absent or vectors have
+    no usable signal, preserving offline operation and backwards compatibility.
+    """
     candidates: list[dict[str, Any]] = list(KNOWLEDGE)
     for tid, entry in (mitre_index or {}).items():
         candidates.append({
@@ -66,6 +127,10 @@ def retrieve_knowledge(query: str, limit: int = 5, mitre_index: dict[str, dict[s
             "url": entry.get("url"),
             "references": [entry["url"]] if entry.get("url") else [],
         })
+
+    vector_results = _vector_retrieve(query, candidates, limit)
+    if vector_results:
+        return vector_results
 
     docs = [
         Counter(_tokens(f"{c['id']} {c['title']} {c['text']}") + 3 * _tokens(" ".join(map(str, c.get("tags", [])))))
@@ -87,4 +152,4 @@ def retrieve_knowledge(query: str, limit: int = 5, mitre_index: dict[str, dict[s
             scored.append((score, item))
 
     scored.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
-    return [dict(item, relevance=round(score, 3)) for score, item in scored[:limit]]
+    return [dict(item, relevance=round(score, 3), retrieval="bm25") for score, item in scored[:limit]]
