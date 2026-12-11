@@ -47,6 +47,11 @@ if not (LLM_API_KEY and LLM_ENABLED):
     logger.info("LLM externe désactivé : les agents tournent en mode déterministe.")
 
 
+LLM_REASONING_EFFORT = os.getenv(
+    "LLM_REASONING_EFFORT",
+    "low",
+)
+
 # RAG hybride persistant
 RAG_CHROMA_ENABLED = os.getenv("RAG_CHROMA_ENABLED", "true").lower() == "true"
 

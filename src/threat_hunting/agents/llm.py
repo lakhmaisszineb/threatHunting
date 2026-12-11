@@ -33,6 +33,7 @@ def _invoke(prompt: str, max_tokens: int) -> str | None:
             "timeout": config.LLM_TIMEOUT_SECONDS,
             "max_tokens": max_tokens,
             "max_retries": config.LLM_MAX_RETRIES,
+            "reasoning_effort": config.LLM_REASONING_EFFORT,
         }
 
         if config.LLM_BASE_URL:

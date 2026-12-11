@@ -58,6 +58,8 @@ _client = None
 _embedder = None
 _lock = Lock()
 
+_documents_cache = {}
+
 
 def _tokens(text: Any) -> list[str]:
     """Normalise un texte et extrait ses termes pour BM25."""
@@ -396,6 +398,7 @@ def rebuild_index(force: bool = False) -> dict[str, Any]:
                 )
 
                 indexed += len(batch_ids)
+        _documents_cache.clear()
 
         return {
             "status": "ok",
@@ -428,36 +431,66 @@ def _metadata_filter(document_types: list[str] | None):
 
 
 def _get_indexed_documents(collection, where):
-    """Récupère les documents indexés pour la recherche BM25."""
-    data = collection.get(
-        where=where,
-        include=["documents", "metadatas"],
+    """Récupère toutes les pages ChromaDB pour alimenter BM25."""
+
+    cache_key = (
+        id(collection),
+        collection.count(),
+        json.dumps(where or {}, sort_keys=True),
     )
 
-    documents = data.get("documents") or []
-    metadatas = data.get("metadatas") or []
-    ids = data.get("ids") or []
+    if cache_key in _documents_cache:
+        return _documents_cache[cache_key]
 
     results = []
+    offset = 0
+    batch_size = 500
 
-    for ident, text, metadata in zip(ids, documents, metadatas):
-        metadata = metadata or {}
+    while offset < cache_key[1]:
+        limit = min(batch_size, cache_key[1] - offset)
 
-        results.append({
-            "id": ident,
-            "title": metadata.get("title", ident),
-            "text": text or "",
-            "source": metadata.get("source", ""),
-            "source_type": metadata.get("source_type", ""),
-            "document_type": metadata.get("document_type", ""),
-            "technique_id": metadata.get("technique_id", ""),
-            "url": metadata.get("url", ""),
-            "language": metadata.get("language", ""),
-            "metadata": metadata,
-        })
+        kwargs = {
+            "limit": limit,
+            "offset": offset,
+            "include": ["documents", "metadatas"],
+        }
+
+        if where:
+            kwargs["where"] = where
+
+        data = collection.get(**kwargs)
+
+        ids = data.get("ids") or []
+        texts = data.get("documents") or []
+        metadatas = data.get("metadatas") or []
+
+        if not ids:
+            break
+
+        for ident, text, metadata in zip(ids, texts, metadatas):
+            metadata = metadata or {}
+
+            results.append({
+                "id": ident,
+                "title": metadata.get("title", ident),
+                "text": text or "",
+                "source": metadata.get("source", ""),
+                "source_type": metadata.get("source_type", ""),
+                "document_type": metadata.get("document_type", ""),
+                "technique_id": metadata.get("technique_id", ""),
+                "url": metadata.get("url", ""),
+                "language": metadata.get("language", ""),
+                "metadata": metadata,
+            })
+
+        offset += len(ids)
+
+        if len(ids) < limit:
+            break
+
+    _documents_cache[cache_key] = results
 
     return results
-
 
 def _fallback_documents(
     mitre_index: dict[str, dict[str, Any]] | None,
@@ -598,29 +631,39 @@ def _rrf_fusion(
     vector_hits,
     limit: int,
 ):
-    """Fusionne deux classements avec Reciprocal Rank Fusion."""
+    """Fusionne les classements BM25 et vectoriel avec RRF."""
+
     k = config.RAG_RRF_K
     fused = {}
 
-    for ranking in (lexical_hits, vector_hits):
-        for rank, (item, _score) in enumerate(ranking, start=1):
-            ident = str(item["id"])
+    for rank, (item, score) in enumerate(lexical_hits, start=1):
+        ident = str(item["id"])
 
-            if ident not in fused:
-                fused[ident] = {
-                    **item,
-                    "rrf_score": 0.0,
-                    "bm25_rank": None,
-                    "vector_rank": None,
-                }
+        if ident not in fused:
+            fused[ident] = {
+                **item,
+                "rrf_score": 0.0,
+                "bm25_rank": None,
+                "vector_rank": None,
+            }
 
-            fused[ident]["rrf_score"] += 1.0 / (k + rank)
+        fused[ident]["rrf_score"] += 1.0 / (k + rank)
+        fused[ident]["bm25_rank"] = rank
+        fused[ident]["bm25_score"] = float(score)
 
-            if ranking is lexical_hits:
-                fused[ident]["bm25_rank"] = rank
-                fused[ident]["bm25_score"] = float(_score)
-            else:
-                fused[ident]["vector_rank"] = rank
+    for rank, (item, score) in enumerate(vector_hits, start=1):
+        ident = str(item["id"])
+
+        if ident not in fused:
+            fused[ident] = {
+                **item,
+                "rrf_score": 0.0,
+                "bm25_rank": None,
+                "vector_rank": None,
+            }
+
+        fused[ident]["rrf_score"] += 1.0 / (k + rank)
+        fused[ident]["vector_rank"] = rank
 
     ordered = sorted(
         fused.values(),
@@ -638,7 +681,6 @@ def _rrf_fusion(
         }
         for item in ordered[:limit]
     ]
-
 
 def retrieve_knowledge(
     query: str,
