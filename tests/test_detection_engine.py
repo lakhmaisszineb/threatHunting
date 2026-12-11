@@ -17,8 +17,8 @@ def conn(ts, dst=EXTERNAL, port=443, state="SF", **kw):
             "proto": "tcp", "conn_state": state, **kw}
 
 
-def data(conns=(), dns=()):
-    return {"zeek": {"conn": list(conns), "dns": list(dns), "weird": []}}
+def data(conns=(), dns=(), ftp=()):
+    return {"zeek": {"conn": list(conns), "dns": list(dns), "ftp": list(ftp), "weird": []}}
 
 
 def rules(alerts):
@@ -88,6 +88,64 @@ def test_normal_https_not_flagged():
 def test_internal_destination_not_outbound():
     alerts = DetectionEngine().detect(data([conn(1, dst="10.0.0.9", port=4444)]))
     assert "suspicious_outbound_port" not in rules(alerts)
+
+
+def ftp_event(ts, command, arg=None, reply_code=None):
+    event = {
+        "ts": ts,
+        "uid": "CFTP01",
+        "id.orig_h": INTERNAL,
+        "id.resp_h": EXTERNAL,
+        "id.orig_p": 54049,
+        "id.resp_p": 21,
+        "proto": "tcp",
+        "command": command,
+    }
+    if arg is not None:
+        event["arg"] = arg
+    if reply_code is not None:
+        event["reply_code"] = reply_code
+    return event
+
+
+def test_ftp_multiple_stor_correlates_passive_data_and_sensitive_names():
+    ftp = [
+        ftp_event(1000, "USER", "anonymous"),
+        ftp_event(1001, "PASS", "x"),
+        ftp_event(1002, "PASV"),
+        ftp_event(1003, "STOR", "PW_tyler-DESKTOP-W7F98GR_2026_02_03_16_13_59.html", 226),
+        ftp_event(1005, "PASV"),
+        ftp_event(1006, "STOR", "Contacts_Thunderbird.txt_tyler-DESKTOP-W7F98GR_2026_02_03_16_14_02.txt", 226),
+    ]
+    passive = [
+        conn(1004, port=47037, orig_bytes=1200, resp_bytes=100),
+        conn(1007, port=31521, orig_bytes=2400, resp_bytes=100),
+    ]
+    alerts = DetectionEngine().detect(data(passive, ftp=ftp))
+    by_rule = {alert["rule"]: alert for alert in alerts}
+    assert {"ftp_external_upload", "ftp_multiple_uploads", "ftp_sensitive_upload", "ftp_cleartext_authentication"} <= set(by_rule)
+    upload = by_rule["ftp_multiple_uploads"]
+    assert upload["evidence"]["upload_count"] == 2
+    assert upload["evidence"]["associated_data_connections"] == 2
+    assert set(upload["evidence"]["filenames"]) == {ftp[3]["arg"], ftp[5]["arg"]}
+    assert upload["evidence"]["confirmed_transfer"] is True
+
+
+def test_ftp_control_connection_without_upload_is_not_flagged_as_exfiltration():
+    ftp = [ftp_event(1000, "USER", "anonymous"), ftp_event(1001, "PASS", "x"), ftp_event(1002, "PWD")]
+    alerts = DetectionEngine().detect(data([conn(1000, port=21)], ftp=ftp))
+    assert "ftp_external_upload" not in rules(alerts)
+    assert "ftp_multiple_uploads" not in rules(alerts)
+    assert "ftp_cleartext_authentication" in rules(alerts)
+
+
+def test_unrelated_high_port_is_not_correlated_to_ftp_upload():
+    ftp = [ftp_event(1000, "STOR", "notes.txt")]
+    unrelated = conn(1000, dst="10.0.0.8", port=47037, orig_bytes=500)
+    alerts = DetectionEngine().detect(data([unrelated], ftp=ftp))
+    upload = next(alert for alert in alerts if alert["rule"] == "ftp_external_upload")
+    assert upload["evidence"]["associated_data_connections"] == 0
+    assert upload["evidence"]["confirmed_transfer"] is False
 
 
 # --- Port scan (détecteur existant, annoté) ---

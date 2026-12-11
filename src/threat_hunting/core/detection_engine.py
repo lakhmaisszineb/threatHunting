@@ -21,6 +21,7 @@ from .constants import (
     ZEEK_CONN,
     ZEEK_DNS,
     ZEEK_FILES,
+    ZEEK_FTP,
     ZEEK_HTTP,
     ZEEK_KEY,
     ZEEK_NOTICE,
@@ -133,6 +134,7 @@ def normalized_events_to_zeek_data(events: list[dict[str, Any]]) -> dict[str, An
         ZEEK_SSL: [],
         ZEEK_NOTICE: [],
         ZEEK_FILES: [],
+        ZEEK_FTP: [],
     }
     src_ips: set[str] = set()
     dst_ips: set[str] = set()
@@ -180,6 +182,8 @@ def normalized_events_to_zeek_data(events: list[dict[str, Any]]) -> dict[str, An
             zeek[ZEEK_NOTICE].append(base)
         elif ev_type in ("file", "fileinfo"):
             zeek[ZEEK_FILES].append(base)
+        elif ev_type in ("ftp", "ftp_command"):
+            zeek[ZEEK_FTP].append(base)
         elif sip or dip:
             zeek[ZEEK_CONN].append(base)
 
@@ -260,6 +264,7 @@ class DetectionEngine:
         alerts += self._beaconing(conn)
         alerts += self._dns_anomalies(dns)
         alerts += self._suspicious_outbound(conn)
+        alerts += self._ftp_activity(zeek.get(ZEEK_FTP, []), conn)
         alerts.sort(key=lambda a: a.get("score", 0), reverse=True)
         logger.info("DetectionEngine : %d alerte(s)", len(alerts))
         return alerts
@@ -385,3 +390,133 @@ class DetectionEngine:
                     "limitations": ["Sauvegardes cloud, uploads de fichiers et visioconférences ont le même profil."],
                 })
         return out
+
+    # --- FTP control/data correlation ---
+    def _ftp_activity(self, ftp: list[dict], conn: list[dict]) -> list[dict]:
+        """Detect FTP uploads without treating ordinary FTP connectivity as malicious.
+
+        Zeek's ftp.log identifies commands on the control UID; passive data flows are
+        correlated by the same internal source/external destination and a bounded
+        time window.  A STOR is therefore reported as observed/attempted unless a
+        matching data connection and successful reply provide stronger evidence.
+        """
+        if not ftp:
+            return []
+
+        window = int(self.config.get("ftp_correlation_window_seconds", 300))
+        data_connections = [
+            e for e in conn
+            if e.get(FIELD_SRC_IP) and e.get(FIELD_DST_IP)
+            and e.get(FIELD_DST_PORT) != 21
+            and e.get("proto", "tcp").lower() == "tcp"
+        ]
+
+        def ts(event: dict) -> float | None:
+            return _iso_to_epoch(event.get("ts") if event.get("ts") is not None else event.get("timestamp"))
+
+        def command(event: dict) -> str:
+            return str(event.get("command") or "").strip().upper()
+
+        def filename(event: dict) -> str | None:
+            arg = event.get("arg") or event.get("filename")
+            return str(arg).strip() if arg not in (None, "", "-") else None
+
+        def related_data(event: dict) -> list[dict]:
+            source, destination = event.get(FIELD_SRC_IP), event.get(FIELD_DST_IP)
+            event_ts = ts(event)
+            pasv_events = [
+                candidate for candidate in ftp
+                if candidate.get(FIELD_SRC_IP) == source
+                and candidate.get(FIELD_DST_IP) == destination
+                and command(candidate) in {"PASV", "EPSV"}
+                and (ts(candidate) is None or event_ts is None or ts(candidate) <= event_ts)
+            ]
+            if not pasv_events:
+                return []
+            pasv_ts = ts(max(pasv_events, key=lambda candidate: ts(candidate) or 0))
+            candidates = [
+                data for data in data_connections
+                if data.get(FIELD_SRC_IP) == source
+                and data.get(FIELD_DST_IP) == destination
+                and (pasv_ts is None or ts(data) is None or ts(data) >= pasv_ts)
+                and (event_ts is None or ts(data) is None or abs(ts(data) - event_ts) <= window)
+            ]
+            return sorted(candidates, key=lambda item: abs((ts(item) or 0) - (event_ts or 0)))
+
+        uploads = []
+        for event in ftp:
+            if command(event) != "STOR":
+                continue
+            data = related_data(event)
+            reply = str(event.get("reply_code") or "")
+            successful_reply = reply.startswith("2")
+            uploads.append({
+                "event": event,
+                "filename": filename(event),
+                "data": data[:1],
+                "successful_reply": successful_reply,
+            })
+
+        alerts: list[dict[str, Any]] = []
+        grouped: dict[tuple[str | None, str | None], list[dict]] = defaultdict(list)
+        for upload in uploads:
+            event = upload["event"]
+            grouped[(event.get(FIELD_SRC_IP), event.get(FIELD_DST_IP))].append(upload)
+
+        sensitive_words = ("contact", "address", "password", "credential", "secret", "token", "config", "document", ".txt", ".doc", ".pdf", ".html")
+        for (source, destination), items in grouped.items():
+            if not (_is_internal(source) and _is_external(destination)):
+                continue
+            successful = [item for item in items if item["successful_reply"]]
+            associated = [item for item in items if item["data"]]
+            filenames = [item["filename"] for item in items if item["filename"]]
+            refs = [f"zeek.ftp[{ftp.index(item['event'])}]" for item in items]
+            data_refs = []
+            for item in associated:
+                data_refs.extend(f"zeek.conn[{conn.index(data)}]" for data in item["data"])
+            evidence = {
+                "source_ip": source,
+                "destination_ip": destination,
+                "dst_port": 21,
+                "proto": "tcp",
+                "ftp_commands": ["STOR"] * len(items),
+                "filenames": filenames,
+                "filename": filenames[0] if filenames else None,
+                "upload_count": len(items),
+                "successful_upload_count": len(successful),
+                "associated_data_connections": len(associated),
+                "data_connection_refs": data_refs,
+                "ftp_event_refs": refs,
+                "observed_transfer": bool(associated),
+                "confirmed_transfer": bool(successful and associated),
+                "first_seen": min((ts(item["event"]) for item in items if ts(item["event"]) is not None), default=None),
+                "last_seen": max((ts(item["event"]) for item in items if ts(item["event"]) is not None), default=None),
+            }
+            base = {
+                "src_ip": source, "dst_ip": destination, "severity": "medium",
+                "confidence": "high" if successful and associated else "medium" if associated else "low",
+                "score": 0.85 if successful and associated else 0.7 if associated else 0.55,
+                "evidence": evidence,
+                "thresholds": {"ftp_correlation_window_seconds": window},
+                "limitations": ["FTP evidence shows observed protocol activity; it does not prove the file contents or attacker intent."],
+            }
+            alerts.append({**base, "rule": "ftp_external_upload", "behavior": "ftp_upload", "description": f"FTP STOR vers une destination externe ({len(items)} opération(s)); fichiers observés: {', '.join(filenames) or 'nom indisponible'}."})
+            if len(items) >= 2:
+                alerts.append({**base, "rule": "ftp_multiple_uploads", "behavior": "ftp_upload", "severity": "high", "confidence": "high" if associated else "medium", "score": 0.9 if associated else 0.7, "description": f"Multiples uploads FTP vers {destination}: {len(items)} opérations STOR."})
+            if any(any(word in name.lower() for word in sensitive_words) for name in filenames):
+                alerts.append({**base, "rule": "ftp_sensitive_upload", "behavior": "potential_exfiltration", "severity": "high", "confidence": "high" if successful and associated else "medium", "score": 0.9 if successful and associated else 0.75, "description": f"Upload FTP d'un ou plusieurs noms de fichiers potentiellement sensibles: {', '.join(filenames)}."})
+
+        auth_groups: dict[tuple[str | None, str | None], list[dict]] = defaultdict(list)
+        for event in ftp:
+            if command(event) in {"USER", "PASS"}:
+                auth_groups[(event.get(FIELD_SRC_IP), event.get(FIELD_DST_IP))].append(event)
+        for (source, destination), events in auth_groups.items():
+            if _is_internal(source) and _is_external(destination):
+                alerts.append({
+                    "rule": "ftp_cleartext_authentication", "behavior": "cleartext_authentication", "severity": "low", "confidence": "high", "score": 0.65,
+                    "src_ip": source, "dst_ip": destination,
+                    "description": f"Commandes USER/PASS FTP observées en clair vers {destination}; cela n'établit pas une compromission des identifiants.",
+                    "evidence": {"dst_port": 21, "proto": "tcp", "ftp_commands": sorted({command(e) for e in events}), "authentication_event_refs": [f"zeek.ftp[{ftp.index(e)}]" for e in events], "control_uids": sorted({e.get("uid") for e in events if e.get("uid")})},
+                    "limitations": ["L'authentification en clair est observée; la réussite ou la compromission des identifiants doit être confirmée par les codes de réponse et les journaux hôte."],
+                })
+        return alerts

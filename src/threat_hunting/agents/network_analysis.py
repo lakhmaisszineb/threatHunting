@@ -13,6 +13,7 @@ from threat_hunting.core.constants import (
     ZEEK_CONN,
     ZEEK_DNS,
     ZEEK_FILES,
+    ZEEK_FTP,
     ZEEK_HTTP,
     ZEEK_KEY,
     ZEEK_NOTICE,
@@ -43,6 +44,7 @@ def _analyze_alert(
     ssl_events = _events_for_ip(zeek.get(ZEEK_SSL, []), source_ip)
     notice_events = _events_for_ip(zeek.get(ZEEK_NOTICE, []), source_ip)
     file_events = _events_for_ip(zeek.get(ZEEK_FILES, []), source_ip)
+    ftp_events = _events_for_ip(zeek.get(ZEEK_FTP, []), source_ip)
 
     destination_ips = sorted({event.get(FIELD_DST_IP) for event in connections if event.get(FIELD_DST_IP)})
     destination_ports = sorted({event.get(FIELD_DST_PORT) for event in connections if event.get(FIELD_DST_PORT) is not None})
@@ -63,6 +65,9 @@ def _analyze_alert(
         "ssl_event_count": len(ssl_events),
         "notice_event_count": len(notice_events),
         "file_event_count": len(file_events),
+        "ftp_event_count": len(ftp_events),
+        "ftp_commands": sorted({str(event.get("command")).upper() for event in ftp_events if event.get("command")}),
+        "ftp_filenames": [event.get("arg") for event in ftp_events if event.get("command", "").upper() in {"STOR", "RETR"} and event.get("arg")],
         "unique_destination_ips": destination_ips,
         "unique_destination_ports": destination_ports,
         "observed_domains": domains,
@@ -72,7 +77,7 @@ def _analyze_alert(
     selected = correlate(alert, zeek, expanded)
     result = evaluate(alert, selected)
     verdict = result["verdict"]
-    total_hits = len(connections) + len(dns_events) + len(http_events) + len(ssl_events) + len(notice_events)
+    total_hits = len(connections) + len(dns_events) + len(http_events) + len(ssl_events) + len(notice_events) + len(ftp_events)
     if total_hits == 0:
         conclusion = "Aucun événement de connexion correspondant n'a été trouvé dans les données chargées."
         confidence = "low"

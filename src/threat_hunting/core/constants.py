@@ -11,6 +11,7 @@ ZEEK_HTTP = "http"
 ZEEK_SSL = "ssl"
 ZEEK_NOTICE = "notice"
 ZEEK_FILES = "files"
+ZEEK_FTP = "ftp"
 
 ZEEK_KEY = "zeek"
 

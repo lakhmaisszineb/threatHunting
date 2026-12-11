@@ -53,6 +53,12 @@ def _candidates(alert: dict[str, Any], zeek: dict[str, Any]) -> list[tuple[str, 
         return [("T1571", "low", "Connexion sortante vers un port rarement utilisé par des services légitimes ; un port seul ne prouve rien.")]
     if rule == "possible_data_exfiltration":
         return [("T1048", "low", "Volume sortant fortement asymétrique ; compatible avec une exfiltration, mais aussi avec un upload légitime.")]
+    if rule in ("ftp_external_upload", "ftp_multiple_uploads", "ftp_sensitive_upload"):
+        evidence = ev.get("evidence") if isinstance(ev.get("evidence"), dict) else ev
+        if evidence.get("associated_data_connections") or evidence.get("observed_transfer"):
+            return [("T1048.003", "medium", "Des commandes FTP STOR sont corrélées à une destination externe et, lorsque disponible, à une connexion de données passive : comportement compatible avec une exfiltration sur protocole non chiffré.")]
+    if rule == "ftp_cleartext_authentication":
+        return [("T1048.003", "low", "Des commandes USER/PASS FTP en clair sont observées ; cela documente un protocole non chiffré mais ne prouve ni vol ni compromission des identifiants.")]
     return []  # connection_burst, high_failed_connections : pas de technique justifiable avec ces seules preuves
 
 

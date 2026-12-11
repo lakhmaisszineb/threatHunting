@@ -180,6 +180,7 @@ class ZeekJSONLParser:
         "ssl.log": "ssl",
         "notice.log": "notice",
         "files.log": "file",
+        "ftp.log": "ftp",
     }
 
     def can_parse(self, path: Path, first_record: dict) -> bool:
@@ -235,6 +236,19 @@ class ZeekJSONLParser:
                 or record.get("mime_type")
                 or record.get("fuid")
             )
+
+        if event_type == "ftp":
+            command = record.get("command")
+            argument = record.get("arg")
+            reply = record.get("reply_code")
+            parts = [
+                str(value)
+                for value in (command, argument)
+                if value not in (None, "", "-")
+            ]
+            if reply not in (None, "", "-"):
+                parts.append(f"reply={reply}")
+            return " ".join(parts) or record.get("reply_msg")
 
         if event_type == "weird":
             return record.get("name") or record.get("addl")

@@ -39,6 +39,7 @@ def _check_consistency(state: InvestigationState) -> list[dict[str, str]]:
                 "http_event_count",
                 "ssl_event_count",
                 "notice_event_count",
+                "ftp_event_count",
             )
         )
         if not has_network_ev:
@@ -141,7 +142,7 @@ def _categorize_findings(
         ev = evidence_by_rule_ip.get((alert.get("rule"), alert.get("src_ip")), {})
         has_network = any(
             ev.get(k)
-            for k in ("connection_count", "dns_event_count", "http_event_count", "ssl_event_count", "notice_event_count")
+            for k in ("connection_count", "dns_event_count", "http_event_count", "ssl_event_count", "notice_event_count", "ftp_event_count")
         )
         ioc_corroborated = alert.get("src_ip") in flagged_values or alert.get("dst_ip") in flagged_values
         entry = {

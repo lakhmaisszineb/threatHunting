@@ -234,3 +234,30 @@ def test_detect_and_parse_additional_zeek_logs(
         assert event.description == "report.pdf"
         assert event.source_ip is None
         assert event.normalized_fields["mime_type"] == "application/pdf"
+
+
+def test_detect_and_parse_ftp_log_preserves_commands_and_filename(tmp_path):
+    path = tmp_path / "ftp.log"
+    record = {
+        "ts": 1735689600,
+        "uid": "CFTP01",
+        "id.orig_h": "10.2.3.101",
+        "id.resp_h": "162.241.123.75",
+        "id.orig_p": 54049,
+        "id.resp_p": 21,
+        "proto": "tcp",
+        "command": "STOR",
+        "arg": "Contacts_Thunderbird.txt",
+        "reply_code": 226,
+    }
+    write_jsonl(path, record)
+
+    registry = create_default_registry()
+    event = list(registry.parse_file(path))[0]
+
+    assert event.event_type == "ftp"
+    assert event.source_ip == "10.2.3.101"
+    assert event.destination_ip == "162.241.123.75"
+    assert event.destination_port == 21
+    assert event.description == "STOR Contacts_Thunderbird.txt reply=226"
+    assert event.normalized_fields["command"] == "STOR"

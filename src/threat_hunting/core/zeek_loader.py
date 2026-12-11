@@ -11,7 +11,7 @@ import orjson
 class ZeekLoader:
     """Charge et organise les logs Zeek."""
 
-    SUPPORTED_LOGS = ["conn", "dns", "weird", "http", "ssl", "notice", "files"]
+    SUPPORTED_LOGS = ["conn", "dns", "weird", "http", "ssl", "notice", "files", "ftp"]
 
     def __init__(self, logs_dir: str | Path):
         self.logs_dir = Path(logs_dir)

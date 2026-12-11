@@ -12,7 +12,7 @@ from typing import Any
 
 from threat_hunting.core.constants import (
     FAILED_CONN_STATES, FIELD_CONN_STATE, FIELD_DST_IP, FIELD_DST_PORT, FIELD_SRC_IP,
-    ZEEK_CONN, ZEEK_DNS,
+    ZEEK_CONN, ZEEK_DNS, ZEEK_FTP,
 )
 from threat_hunting.core.detection_engine import (
     DEFAULT_CONFIG, _iso_to_epoch, shannon_entropy, split_domain,
@@ -69,7 +69,7 @@ def correlate(alert: dict, zeek: dict, expanded: bool = False) -> dict[str, Any]
         return not (window and ts is not None and not window[0] <= ts <= window[1])
 
     out: dict[str, Any] = {"unexamined": 0}
-    for log, key in ((ZEEK_CONN, "conn"), (ZEEK_DNS, "dns")):
+    for log, key in ((ZEEK_CONN, "conn"), (ZEEK_DNS, "dns"), (ZEEK_FTP, "ftp")):
         pool = [(f"zeek.{log}[{i}]", e) for i, e in enumerate(zeek.get(log, [])) if related(e)]
         kept = [(ref, e) for ref, e in pool if strict(e, key == "conn")]
         out[key] = kept
@@ -108,7 +108,7 @@ def evaluate(alert: dict, selected: dict) -> dict[str, Any]:
     verdict : supported | refuted | mixed | inconclusive
     """
     rule = alert.get("rule")
-    conn, dns = selected["conn"], selected["dns"]
+    conn, dns, ftp = selected["conn"], selected["dns"], selected.get("ftp", [])
     window_s = (alert.get("evidence") or {}).get("window_seconds") or 60
     refs = [r for r, _ in conn]
     pro: list[dict] = []
@@ -174,6 +174,23 @@ def evaluate(alert: dict, selected: dict) -> dict[str, Any]:
             judge(ratio, sent >= minimum
                   and ratio >= _threshold(alert, "outbound_min_upload_ratio", DEFAULT_CONFIG["outbound_min_upload_ratio"]),
                   ratio < 1, "ratio envoyé/reçu", refs)
+
+    elif rule in {"ftp_external_upload", "ftp_multiple_uploads", "ftp_sensitive_upload"}:
+        upload_events = [
+            (ref, event) for ref, event in ftp
+            if str(event.get("command") or "").upper() == "STOR"
+        ]
+        data_count = (alert.get("evidence") or {}).get("associated_data_connections", 0)
+        expected = (alert.get("evidence") or {}).get("upload_count", 1)
+        if upload_events:
+            judge(len(upload_events), len(upload_events) >= expected and (rule == "ftp_sensitive_upload" or data_count > 0),
+                  n >= MIN_SAMPLE and not data_count, "FTP STOR observés", [r for r, _ in upload_events])
+        elif ftp:
+            con.append(_item("Aucune commande STOR dans les événements FTP corrélés", [r for r, _ in ftp]))
+
+    elif rule == "ftp_cleartext_authentication":
+        auth = [(r, e) for r, e in ftp if str(e.get("command") or "").upper() in {"USER", "PASS"}]
+        judge(len(auth), bool(auth), not auth and len(ftp) >= MIN_SAMPLE, "commandes FTP USER/PASS", [r for r, _ in auth])
 
     verdict = "mixed" if pro and con else "supported" if pro else "refuted" if con else "inconclusive"
     return {"verdict": verdict, "supporting": pro, "contradicting": con}
