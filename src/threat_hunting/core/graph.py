@@ -4,6 +4,7 @@ from langgraph.graph import END, StateGraph
 
 from threat_hunting.agents.hypothesis import hypothesis_agent
 from threat_hunting.agents.ioc_cti import ioc_cti_agent
+from threat_hunting.agents.llm_integration import wrap_agent
 from threat_hunting.agents.mitre import mitre_mapping_agent
 from threat_hunting.agents.network_analysis import network_analysis_agent
 from threat_hunting.agents.state import InvestigationState
@@ -15,11 +16,11 @@ def build_investigation_graph():
     workflow = StateGraph(InvestigationState)
 
     # Chaque nœud produit uniquement son résultat afin de garder l'état traçable.
-    workflow.add_node("hypothesis_agent", hypothesis_agent)
-    workflow.add_node("network_agent", network_analysis_agent)
-    workflow.add_node("ioc_cti_agent", ioc_cti_agent)
-    workflow.add_node("mitre_agent", mitre_mapping_agent)
-    workflow.add_node("supervisor", supervisor_node)
+    workflow.add_node("hypothesis_agent", wrap_agent("hypothesis_agent", hypothesis_agent))
+    workflow.add_node("network_agent", wrap_agent("network_agent", network_analysis_agent))
+    workflow.add_node("ioc_cti_agent", wrap_agent("ioc_cti_agent", ioc_cti_agent))
+    workflow.add_node("mitre_agent", wrap_agent("mitre_agent", mitre_mapping_agent))
+    workflow.add_node("supervisor", wrap_agent("supervisor", supervisor_node))
 
     workflow.set_entry_point("hypothesis_agent")
     workflow.add_edge("hypothesis_agent", "network_agent")
@@ -69,8 +70,10 @@ def run_investigation(
         "normalized_data": normalized_data,
         "alerts": alerts,
         "hypotheses": [],
+        "network_analysis": None,
         "ioc_findings": [],
         "mitre_mappings": [],
+        "llm_explanations": {},
         "investigation_attempts": 0,
         "messages": [],
     }
