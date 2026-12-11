@@ -9,15 +9,52 @@ from threat_hunting.agents.state import InvestigationState
 from threat_hunting.core.rag import retrieve_knowledge
 
 
-def _knowledge(query: str, state: InvestigationState, agent: str, limit: int = 5) -> list[dict[str, Any]]:
+
+def _knowledge(
+    query: str,
+    state: InvestigationState,
+    agent: str,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Récupère des documents pertinents pour le rôle de l'agent."""
+
     document_types = {
-        "hypothesis_agent": ["soc_playbook", "attack-pattern"],
-        "network_agent": ["soc_playbook", "attack-pattern"],
-        "ioc_cti_agent": ["soc_playbook", "attack-pattern"],
-        "mitre_agent": ["attack-pattern", "x-mitre-tactic", "x-mitre-detection-strategy"],
-        "supervisor": ["soc_playbook", "attack-pattern"],
+        "hypothesis_agent": [
+            "soc_playbook",
+            "attack-pattern",
+        ],
+        "network_agent": [
+            "soc_playbook",
+            "attack-pattern",
+        ],
+        "ioc_cti_agent": [
+            "soc_playbook",
+            "attack-pattern",
+        ],
+        "mitre_agent": [
+            "attack-pattern",
+            "x-mitre-tactic",
+            "x-mitre-detection-strategy",
+        ],
+        "supervisor": [
+            "soc_playbook",
+            "attack-pattern",
+        ],
     }.get(agent)
-    return retrieve_knowledge(query, limit=limit, agent=agent, document_types=document_types)
+
+    # L'index est déjà chargé et mis en cache par l'agent MITRE.
+    from threat_hunting.agents.mitre import _get_index
+
+    mitre_index = _get_index()
+
+    return retrieve_knowledge(
+        query=query,
+        limit=limit,
+        mitre_index=mitre_index,
+        agent=agent,
+        document_types=document_types,
+    )
+
 
 
 def wrap_agent(agent_name: str, node: Callable[[InvestigationState], dict[str, Any]]) -> Callable[[InvestigationState], dict[str, Any]]:

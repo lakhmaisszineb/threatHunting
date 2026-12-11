@@ -26,33 +26,59 @@ MAX_PCAP_MB = int(os.getenv("MAX_PCAP_MB", "200"))
 
 #  LLM (optionnel : désactivé par défaut tant que LLM_ENABLED != true)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
+
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or None
 LLM_API_KEY = os.getenv("LLM_API_KEY") or GROQ_API_KEY
+
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "").strip() or None
 LLM_ENABLED = os.getenv("LLM_ENABLED", "false").lower() == "true"
-LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+
+# GPT-OSS 120B par défaut pour Groq
+LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
+
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.4"))
-LLM_TOP_P = float(os.getenv("LLM_TOP_P", "0.9"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "1200"))
 LLM_AGENT_MAX_TOKENS = int(os.getenv("LLM_AGENT_MAX_TOKENS", "500"))
 LLM_SUPERVISOR_MAX_TOKENS = int(os.getenv("LLM_SUPERVISOR_MAX_TOKENS", "1200"))
-LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "15"))
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
 
-#  RAG hybride persistant
-RAG_CHROMA_ENABLED = os.getenv("RAG_CHROMA_ENABLED", "true").lower() == "true"
-RAG_PERSIST_DIR = Path(os.getenv("RAG_PERSIST_DIR", DATA_DIR / "chroma"))
-RAG_COLLECTION = os.getenv("RAG_COLLECTION", "konan_knowledge")
-RAG_EMBEDDING_MODEL = os.getenv("RAG_EMBEDDING_MODEL", "intfloat/multilingual-e5-small")
-RAG_EMBEDDING_DIMENSION = int(os.getenv("RAG_EMBEDDING_DIMENSION", "384"))
-RAG_CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "600"))
-RAG_CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "100"))
-RAG_VECTOR_TOP_K = int(os.getenv("RAG_VECTOR_TOP_K", "7"))
-RAG_BM25_TOP_K = int(os.getenv("RAG_BM25_TOP_K", "5"))
-RAG_RRF_K = int(os.getenv("RAG_RRF_K", "60"))
-RAG_AUTO_INDEX = os.getenv("RAG_AUTO_INDEX", "true").lower() == "true"
 if not (LLM_API_KEY and LLM_ENABLED):
     logger.info("LLM externe désactivé : les agents tournent en mode déterministe.")
+
+
+# RAG hybride persistant
+RAG_CHROMA_ENABLED = os.getenv("RAG_CHROMA_ENABLED", "true").lower() == "true"
+
+RAG_PERSIST_DIR = Path(
+    os.getenv("RAG_PERSIST_DIR", DATA_DIR / "chroma")
+)
+
+# Nouvelle collection : embeddings E5, pas les anciens vecteurs hash.
+RAG_COLLECTION = os.getenv(
+    "RAG_COLLECTION",
+    "konan_knowledge_e5_v2",
+)
+
+RAG_EMBEDDING_MODEL = os.getenv(
+    "RAG_EMBEDDING_MODEL",
+    "intfloat/multilingual-e5-small",
+)
+
+RAG_EMBEDDING_DIMENSION = int(
+    os.getenv("RAG_EMBEDDING_DIMENSION", "384")
+)
+
+RAG_CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "600"))
+RAG_CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "100"))
+
+RAG_VECTOR_TOP_K = int(os.getenv("RAG_VECTOR_TOP_K", "7"))
+RAG_BM25_TOP_K = int(os.getenv("RAG_BM25_TOP_K", "7"))
+RAG_RRF_K = int(os.getenv("RAG_RRF_K", "60"))
+
+# Construction explicite de l'index, pas de téléchargement au démarrage.
+RAG_AUTO_INDEX = os.getenv("RAG_AUTO_INDEX", "false").lower() == "true"
+
 
 #  Noms des agents 
 AGENT_SUPERVISOR = "supervisor"

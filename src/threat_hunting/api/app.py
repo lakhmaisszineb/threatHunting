@@ -240,7 +240,7 @@ def create_app(
                 "max_lookups": config.CTI_MAX_LOOKUPS,
             },
             "llm": {
-                "enabled": bool(config.GROQ_API_KEY and config.LLM_ENABLED),
+                "enabled": bool(config.LLM_API_KEY and config.LLM_ENABLED),
                 "model": config.LLM_MODEL if config.LLM_ENABLED else None,
             },
             "wazuh": {"configured": wazuh_cfg, "host": host, "index": config.SIEM_INDEX,
