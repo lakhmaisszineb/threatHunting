@@ -43,6 +43,8 @@ du frontend. TShark n'est utilisé nulle part dans le code.
 | 17 | Faible | Documentation contradictoire avec le code (hachage 384D, modèle Llama, « incrémental ») | `docs/` | Réécriture |
 | 18 | Faible | `requirements.txt` dupliqué ; `RAG_AUTO_INDEX` jamais lu ; pytest 8.3.5 vulnérable | configuration | Nettoyage, pytest ≥ 9.0.3 |
 
+**Changement de comportement (point 5)** : une source qui désigne une variable d’un autre préfixe ne la lit plus ; renommez-la dans `.env` et dans la source.
+
 ## 8. Tests
 - Après corrections : **223 réussis, 0 échoué, 0 ignoré** avec le bundle MITRE présent (dans un
   clone sans ce bundle, un test est ignoré).
