@@ -1,104 +1,92 @@
-# Rapport technique — intégration LLM et RAG KONAN
+# Rapport technique : couche LLM et RAG de KONAN
 
-## A. État initial
+## 1. Architecture
 
-- Architecture déterministe à cinq agents sous LangGraph.
-- Superviseur avec une unique note Groq facultative; aucun LLM spécialisé pour les quatre autres agents.
-- RAG initial: corpus SOC intégré plus index lexical/vectoriel local basé sur NumPy, sans ChromaDB persistant ni BM25/ RRF réel.
-- MITRE réel: bundle STIX Enterprise ATT&CK version 20.1, 26 699 objets au total, dont 706 `attack-pattern` actifs; 479 sous-techniques. 157 objets révoqués et 289 dépréciés parmi toutes les catégories. 21822 relations STIX présentes.
-- Le fichier STIX fait 53 Mo et le cache compact 1.2 Mo.
-- Agent Hypothèses: logique déterministe conservée; réseau corrèle déjà les hypothèses et leurs critères.
-- Stockage final: SQLite avec rapport JSON complet.
+Workflow LangGraph : Hypothèses → Réseau → IOC/CTI → MITRE → Superviseur, avec au plus une
+seconde passe (Réseau → MITRE → Superviseur) quand un verdict n'est pas concluant et que des
+événements restent à examiner.
 
-## B. Modifications réalisées
+Chaque agent est déterministe. `agents/llm_integration.py` l'enveloppe : après le calcul, il
+récupère des passages (RAG) puis demande une interprétation au LLM. L'interprétation est
+enregistrée dans `llm_explanations` ; elle ne modifie ni preuves, ni verdicts, ni confiance,
+ni mappings MITRE. Un échec LLM ou RAG produit un statut et n'interrompt pas l'enquête.
 
-Fichiers principaux:
-- `src/threat_hunting/agents/llm.py`: service LLM centralisé, réponses structurées, erreurs explicites.
-- `src/threat_hunting/agents/llm_integration.py`: adaptateurs non intrusifs des cinq agents.
-- `src/threat_hunting/core/graph.py`: branchement LangGraph des adaptateurs.
-- `src/threat_hunting/core/rag.py`: API RAG compatible.
-- `src/threat_hunting/core/rag_hybrid.py`: BM25, ChromaDB persistant, métadonnées, RRF architecture et indexation MITRE.
-- `src/threat_hunting/config.py`: paramètres LLM/RAG.
-- `frontend/src/components/agents/LLMInterpretationSections.tsx` et workflow: affichage repliable séparant moteur, LLM et RAG.
-- `tests/test_llm_rag_integration.py`: tests LLM/RAG ajoutés.
-- `requirements.txt`: ChromaDB, sentence-transformers et rank-bm25 déclarés.
+| Statut | Signification |
+|---|---|
+| `generated` | texte produit |
+| `failed` | appel, format ou récupération en échec |
+| `unavailable` | LLM désactivé, ou rien à interpréter (aucun IOC, aucun mapping) |
 
-Le workflow déterministe, les règles, les fournisseurs CTI, les mappings MITRE et les API sont conservés.
+## 2. Fonctionnalités implémentées
 
-## C. Architecture finale
+### Corpus
+- 19 fiches SOC intégrées (`KNOWLEDGE` dans `core/rag_hybrid.py`).
+- Bundle STIX MITRE, s'il est téléchargé : techniques, tactiques, groupes, malwares, outils,
+  campagnes, composants de données, stratégies de détection, analytiques. Les objets révoqués ou
+  dépréciés sont exclus. Les relations STIX ne sont pas indexées.
+- **Ni les alertes, ni les PCAP, ni les résultats CTI, ni les enquêtes passées ne sont indexés.**
 
-Chaque nœud LangGraph original est enveloppé par un adaptateur. Après le calcul déterministe, l’adaptateur construit un payload structuré, récupère des passages adaptés à l’agent puis appelle le fournisseur Groq si activé. Une réponse indisponible ou en échec reste persistée comme statut, sans modifier les données structurées.
+Mesuré avec ATT&CK 20.1 : 4 402 documents, 6 580 passages.
 
-RAG:
-- Corpus SOC intégré.
-- Indexation active de tous les types STIX pertinents disponibles dans le bundle: techniques, sous-techniques, tactiques, groupes, logiciels, malwares, outils, campagnes, sources/composants de données, stratégies de détection et analytiques.
-- Exclusion des objets `revoked` et `x_mitre_deprecated`.
-- Relations STIX conservées dans le bundle source mais pas transformées en techniques.
-- ChromaDB persistant local.
-- Recherche lexicale BM25 compatible.
-- RRF préparé pour la fusion vectorielle/lexicale.
-- Métadonnées source, document_type, title, technique_id, tactic, platform, data_source, stix_type, version, language, url et chunk_id.
-- Indexation incrémentale par identifiant de document; reconstruction disponible.
+### Recherche
+- BM25 (`rank-bm25`), toujours disponible. Sans index : fiches SOC et techniques du cache MITRE
+  (description limitée à 600 caractères).
+- Vectorielle (E5 `multilingual-e5-small`, 384 dimensions, préfixes `passage:` / `query:`,
+  vecteurs normalisés, ChromaDB en mode embarqué, distance cosinus), **seulement après
+  construction de l'index**.
+- Fusion RRF : somme de `1/(k + rang)`, `k = RAG_RRF_K` (60). Si une seule recherche répond, ses
+  résultats sont utilisés seuls.
+- Un résultat par document ; une technique citée par son identifiant (ex. T1048.003) passe en tête.
+- Champ `retrieval` : `hybrid_rrf`, `vector_only` ou `bm25_fallback`.
+- `relevance` sert au classement. Ce n'est **pas une probabilité**, et son échelle change selon
+  le mode de recherche.
 
-Limite explicite: l’implémentation actuelle utilise les embeddings feature-hashing 384D hors ligne. Le package `sentence-transformers` est déclaré, mais le modèle `intfloat/multilingual-e5-small` n’a pas été téléchargé; cela évite une ressource non vérifiée sur une machine limitée. Le code reste configurable pour ce modèle.
+### Construction de l'index
+```bash
+python scripts/download_mitre.py     # optionnel
+python scripts/build_rag_index.py    # télécharge E5 au premier lancement
+```
+Redémarrer l'API ensuite. L'indexation ré-encode tout le corpus (elle n'est pas incrémentale) et
+supprime les passages obsolètes. À relancer après une mise à jour MITRE. Pendant une enquête, le
+modèle n'est lu que dans le cache local.
 
-## D. Configuration
+### LLM (optionnel)
+- Groq via `langchain-groq`. `LLM_ENABLED=true` et `GROQ_API_KEY` (ou `LLM_API_KEY`).
+- Défauts : `openai/gpt-oss-120b`, température 0.4, 1000 tokens par agent, 2000 pour le
+  superviseur, timeout 30 s, 2 retries. `reasoning_effort` n'est envoyé qu'aux modèles GPT-OSS et
+  Qwen.
+- Après une erreur 400/401/403/404 ou réseau, les appels sont suspendus 60 s.
+- Données envoyées en JSON compact (6 000 caractères par agent, 9 000 pour le superviseur) : au
+  delà, des éléments sont omis et signalés dans le JSON.
+- Sorties : JSON validé pour les quatre agents ; `knowledge_used` limité aux documents récupérés ;
+  `unverified_mentions` liste les IPv4 et techniques citées mais absentes des données. Le rapport
+  du superviseur est du texte libre.
+- **Les données d'enquête (IP, domaines, noms de fichiers) sont envoyées à Groq** quand le LLM
+  est activé.
 
-Variables principales:
-- `LLM_PROVIDER=groq`, `LLM_API_KEY` ou `GROQ_API_KEY`, `LLM_ENABLED=true`.
-- `LLM_MODEL=llama-3.3-70b-versatile`.
-- `LLM_TEMPERATURE=0.4`, `LLM_TOP_P=0.9`.
-- `LLM_AGENT_MAX_TOKENS=500`, `LLM_SUPERVISOR_MAX_TOKENS=1200`.
-- `LLM_TIMEOUT_SECONDS=15`, `LLM_MAX_RETRIES=2`.
-- `RAG_CHROMA_ENABLED=true`, `RAG_PERSIST_DIR=data/chroma`, `RAG_COLLECTION=konan_knowledge`.
-- `RAG_EMBEDDING_MODEL=intfloat/multilingual-e5-small`, dimension 384.
-- `RAG_CHUNK_SIZE=600`, `RAG_CHUNK_OVERLAP=100`.
-- `RAG_VECTOR_TOP_K=7`, `RAG_BM25_TOP_K=5`, `RAG_RRF_K=60`.
-- `RAG_AUTO_INDEX=false` est le défaut actuel afin de séparer explicitement l’indexation des investigations.
+## 3. Ce qui a été testé
 
-Aucune clé n’est écrite dans le dépôt ou dans les rapports.
+| Élément | Vérification |
+|---|---|
+| Suite Python | tests automatisés sans réseau ni modèle |
+| BM25 | corpus SOC et vrai bundle ATT&CK 20.1 |
+| ChromaDB, RRF | vrai ChromaDB avec **embeddings factices** (mécanique seulement) |
+| Panne fournisseur | Groq injoignable, API et interface |
+| **E5 réel** | **non testé** (HuggingFace inaccessible) |
+| **Appel Groq réussi** | **non testé** |
 
-## E. Résultats des tests
+## 4. Limites connues
+- La pertinence hybride n'est pas évaluée.
+- En BM25 seul, les requêtes anglaises et les fiches françaises se correspondent mal : « data
+  exfiltration » ne place pas la fiche SOC dans les 4 premiers ; « network beaconing » ne retrouve
+  pas T1071.
+- Le contrôle `unverified_mentions` ne couvre ni les domaines, ni les IPv6, ni le sens des phrases.
+- Les instructions « données non fiables » réduisent le risque d'injection de prompt sans
+  l'éliminer.
+- Les quotas Groq (de l'ordre de 8 000 tokens par minute) peuvent faire échouer une partie des
+  interprétations.
+- Les exports PDF ne contiennent pas les textes LLM.
 
-- Suite Python complète: 195 réussis, 0 échoué, 3 avertissements.
-- Build frontend: réussi avec Vite/TypeScript.
-- Test Chroma temporaire: 4401 documents indexés, collection de 4401 entrées, pas de duplication lors du second ajout simulé.
-- Tests ciblés LLM/RAG: LLM désactivé, erreur fournisseur, récupération RAG, déduplication et MITRE.
-
-Tests couvrant les régressions existantes: agents, corrélations, CTI, workflows, API, persistance, export PDF/JSON.
-
-## F. Démonstration
-
-Chaque agent affiche dans l’interface:
-- Résultat déterministe existant.
-- Interprétation LLM ou statut indisponible/échoué.
-- Documents RAG utilisés, identifiants et références.
-- Limites et vérifications recommandées dans la vue repliable.
-
-Exemple d’états:
-- Hypothèse: `unavailable` sans clé, `generated` avec Groq et clé.
-- Réseau: contexte du verdict déterministe; aucune modification du verdict.
-- IOC/CTI: observé vs confirmé; IP privée reste non réputée innocentement.
-- MITRE: seuls les mappings déterministes sont transmis.
-- Superviseur: rapport en dix sections; compromis jamais transformé en confirmation.
-
-## G. Limites et perspectives
-
-Implémenté:
-- Couches LLM/RAG modulaires.
-- Statuts persistés.
-- ChromaDB persistant et indexation incrémentale.
-- BM25 lexical et index STIX étendu.
-- UI repliable pour les cinq agents.
-
-Limites:
-- Embeddings E5 non téléchargés; fallback 384D feature-hashing utilisé.
-- Recherche hybride vectorielle/BM25 RRF est architecturée mais la fusion réelle dépend du choix de l’embedding; les tests actuels valident Chroma et BM25 séparément.
-- Les données historiques d’investigation ne sont pas injectées comme vérité générale.
-- Aucune recherche externe CTI historique n’a été ajoutée à l’index par défaut.
-
-Améliorations possibles:
-- Télécharger `intfloat/multilingual-e5-small` après validation explicite de l’espace disque.
-- Activer RAG_AUTO_INDEX puis planifier l’indexation incrémentale hors investigations.
-- Ajouter relation STIX complète, documentée sans la confondre avec des mappings techniques.
-- Ajouter un index validé uniquement pour les investigations ayant reçu une validation humaine.
+## 5. Améliorations futures
+- Jeu d'évaluation (requête → documents attendus) pour mesurer la pertinence.
+- Fiches SOC bilingues.
