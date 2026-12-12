@@ -35,6 +35,7 @@ KNOWLEDGE = (
     ('network-http','Trafic HTTP suspect','Téléchargements d’exécutables, User-Agent inhabituel ou POST répétés. Contrôler les hashes.', ['http','user-agent','download','executable','tool transfer'], ['T1105','T1071.001']),
     ('network-ddos','Déni de service','Débit massif, SYN sans réponse ou amplification UDP vers une cible.', ['ddos','dos','syn flood','amplification'], ['T1498','T1499']),
     ('network-arp','Interception réseau local','Réponses ARP, LLMNR ou NBT-NS anormales pouvant indiquer une interception.', ['arp spoofing','llmnr','nbt-ns','man in the middle','poisoning'], ['T1557']),
+    ('network-ftp','Uploads FTP','Des commandes STOR vers une destination externe montrent un envoi de fichiers sur un protocole non chiffré. Vérifier la connexion de données associée, les codes de réponse, le compte utilisé et l’autorisation du transfert.', ['ftp_external_upload','ftp_multiple_uploads','ftp_sensitive_upload','ftp_cleartext_authentication','FTP','upload','uploads','STOR','PASV','cleartext'], ['T1048.003']),
     ('guide-triage','Triage IDS/SIEM','Vérifier la signature, retrouver les flux associés, chercher les éléments contraires et conclure avec des preuves indépendantes.', ['ids','siem','suricata','wazuh','triage','alert','alerte'], []),
     ('guide-cti','Interprétation CTI','Une recherche CTI n’est pas un verdict. Une absence de correspondance n’innocente pas un IOC.', ['ioc','cti','reputation','threat intelligence','indicator','nothing found'], []),
 )
@@ -48,6 +49,8 @@ _STOPWORDS = frozenset(
     une des les dans pour avec sur par est pas que qui peut aux vers
     plus mais cette sont the and for from that this are not may
     pourrait observed
+    de la le du et en un au ce ou se sa son ces il
+    of to in is on an or by be as at
     """.split()
 )
 
@@ -69,21 +72,29 @@ def _tokens(text: Any) -> list[str]:
     flat = unicodedata.normalize("NFKD", text.lower())
     flat = flat.encode("ascii", "ignore").decode()
 
+    # La ponctuation de fin de phrase ("dns.", "T1048.003.") ne fait pas partie du terme.
+    words = (word.strip(".:-_") for word in re.findall(r"[a-z0-9_.:-]+", flat))
+
     return [
         word
-        for word in re.findall(r"[a-z0-9_.:-]+", flat)
+        for word in words
         if len(word) >= 2 and word not in _STOPWORDS
     ]
 
 
-def _get_embedder():
-    """Charge une seule fois le modèle E5 sur CPU."""
+def _get_embedder(allow_download: bool = False):
+    """Charge une seule fois le modèle E5 sur CPU.
+
+    Pendant une investigation, seul le cache local est lu : aucun téléchargement
+    ni appel réseau implicite. Le téléchargement est réservé à l'indexation
+    explicite (scripts/build_rag_index.py).
+    """
     global _embedder
 
-    if _embedder is False:
+    if _embedder is False and not allow_download:
         return None
 
-    if _embedder is not None:
+    if _embedder:
         return _embedder
 
     try:
@@ -92,6 +103,7 @@ def _get_embedder():
         model = SentenceTransformer(
             config.RAG_EMBEDDING_MODEL,
             device="cpu",
+            local_files_only=not allow_download,
         )
 
         dimension = model.get_sentence_embedding_dimension()
@@ -167,7 +179,8 @@ def _get_collection():
         config.RAG_PERSIST_DIR.mkdir(parents=True, exist_ok=True)
 
         _client = chromadb.PersistentClient(
-            path=str(config.RAG_PERSIST_DIR)
+            path=str(config.RAG_PERSIST_DIR),
+            settings=chromadb.Settings(anonymized_telemetry=False),
         )
 
         _collection = _client.get_or_create_collection(
@@ -313,6 +326,17 @@ def _build_documents() -> list[dict[str, Any]]:
     return documents
 
 
+def _public_id(document: dict[str, Any]) -> str:
+    """Identifiant stable d'un document, identique avec ou sans ChromaDB."""
+    if document.get("source_type") == "soc":
+        return document["id"].removeprefix("soc::")
+
+    if document.get("stix_type") == "attack-pattern" and document.get("technique_id"):
+        return f"mitre::{document['technique_id']}"
+
+    return document["id"]
+
+
 def _prepare_chunks(documents: list[dict[str, Any]]):
     """Prépare les textes et leurs métadonnées pour ChromaDB."""
     ids = []
@@ -337,12 +361,14 @@ def _prepare_chunks(documents: list[dict[str, Any]]):
             }
 
             metadata["chunk_id"] = str(index)
+            metadata["document_id"] = _public_id(document)
+            metadata["embedding_model"] = config.RAG_EMBEDDING_MODEL
             metadatas.append(metadata)
 
     return ids, texts, metadatas
 
 
-def rebuild_index(force: bool = False) -> dict[str, Any]:
+def rebuild_index(force: bool = False, allow_download: bool = False) -> dict[str, Any]:
     """
     Construit l'index vectoriel E5 dans ChromaDB.
 
@@ -359,7 +385,7 @@ def rebuild_index(force: bool = False) -> dict[str, Any]:
             "reason": "ChromaDB indisponible ou désactivé",
         }
 
-    if _get_embedder() is None:
+    if _get_embedder(allow_download) is None:
         return {
             "status": "error",
             "indexed": 0,
@@ -398,11 +424,18 @@ def rebuild_index(force: bool = False) -> dict[str, Any]:
                 )
 
                 indexed += len(batch_ids)
+
+            # Supprimer les passages disparus (technique révoquée, texte raccourci...).
+            stale = sorted(set(collection.get(include=[])["ids"]) - set(ids))
+            for start in range(0, len(stale), batch_size):
+                collection.delete(ids=stale[start:start + batch_size])
+
         _documents_cache.clear()
 
         return {
             "status": "ok",
             "indexed": indexed,
+            "removed": len(stale),
             "total": len(ids),
             "collection": config.RAG_COLLECTION,
             "embedding_model": config.RAG_EMBEDDING_MODEL,
@@ -471,7 +504,8 @@ def _get_indexed_documents(collection, where):
             metadata = metadata or {}
 
             results.append({
-                "id": ident,
+                "id": metadata.get("document_id") or ident,
+                "chunk_id": ident,
                 "title": metadata.get("title", ident),
                 "text": text or "",
                 "source": metadata.get("source", ""),
@@ -635,7 +669,8 @@ def _vector_search(
         metadata = metadata or {}
 
         hits.append({
-            "id": ident,
+            "id": metadata.get("document_id") or ident,
+            "chunk_id": ident,
             "title": metadata.get("title", ident),
             "text": text or "",
             "source": metadata.get("source", ""),
@@ -729,60 +764,75 @@ def retrieve_knowledge(
 
     collection = _get_collection()
     where = _metadata_filter(document_types)
+    documents = []
 
-    if collection is not None and collection.count() > 0:
-        documents = _get_indexed_documents(collection, where)
-    else:
-        documents = _fallback_documents(
-            mitre_index,
-            document_types,
+    if collection is not None:
+        try:
+            if collection.count() > 0:
+                documents = _get_indexed_documents(collection, where)
+        except Exception:
+            logger.exception("Index ChromaDB illisible : repli sur le corpus intégré.")
+
+        models = {(d.get("metadata") or {}).get("embedding_model") for d in documents}
+        if models - {None, config.RAG_EMBEDDING_MODEL}:
+            logger.warning(
+                "Index construit avec un autre modèle d'embeddings : ignoré. "
+                "Relancer scripts/build_rag_index.py."
+            )
+            documents = []
+
+    use_index = bool(documents)
+
+    if not use_index:
+        documents = _fallback_documents(mitre_index, document_types)
+
+    # Plusieurs passages d'un même document peuvent sortir : on élargit puis on déduplique.
+    depth = max(limit, config.RAG_BM25_TOP_K) * 3
+
+    try:
+        lexical_hits = _dedupe_hits(
+            _bm25_search(query, documents, depth),
+            lambda pair: pair[0]["id"],
         )
-
-    lexical_hits = _bm25_search(
-        query,
-        documents,
-        max(limit, config.RAG_BM25_TOP_K),
-    )
+    except Exception:
+        logger.exception("La recherche BM25 a échoué.")
+        lexical_hits = []
 
     vector_hits = []
 
-    if collection is not None and collection.count() > 0:
+    if use_index:
         try:
-            vector_hits = _vector_search(
-                query,
-                collection,
-                where,
-                config.RAG_VECTOR_TOP_K,
+            vector_hits = _dedupe_hits(
+                _vector_search(
+                    query,
+                    collection,
+                    where,
+                    max(limit, config.RAG_VECTOR_TOP_K) * 3,
+                ),
+                lambda item: item["id"],
             )
         except Exception:
             logger.exception("La recherche vectorielle a échoué.")
 
-    if lexical_hits and vector_hits:
-        vector_ranked = [
-            (item, item.get("vector_distance", 0.0))
-            for item in vector_hits
-        ]
+    # Une technique citée par son identifiant doit sortir en premier.
+    cited = set(re.findall(r"\bT\d{4}(?:\.\d{3})?\b", query.upper()))
+    pool = max(limit, len(lexical_hits), len(vector_hits))
 
+    if lexical_hits and vector_hits:
         results = _rrf_fusion(
             lexical_hits,
-            vector_ranked,
-            limit,
+            [(item, item.get("vector_distance", 0.0)) for item in vector_hits],
+            pool,
         )
 
     elif vector_hits:
         results = [
             {
                 **item,
-                "relevance": round(
-                    1.0 / (config.RAG_RRF_K + rank),
-                    6,
-                ),
+                "relevance": round(1.0 / (config.RAG_RRF_K + rank), 6),
                 "retrieval": "vector_only",
             }
-            for rank, item in enumerate(
-                vector_hits[:limit],
-                start=1,
-            )
+            for rank, item in enumerate(vector_hits, start=1)
         ]
 
     else:
@@ -792,10 +842,30 @@ def retrieve_knowledge(
                 "relevance": round(score, 4),
                 "retrieval": "bm25_fallback",
             }
-            for item, score in lexical_hits[:limit]
+            for item, score in lexical_hits
         ]
+
+    if cited:
+        results.sort(key=lambda item: item.get("technique_id") not in cited)
+
+    results = results[:limit]
 
     for item in results:
         item["agent"] = agent
 
     return results
+
+
+def _dedupe_hits(hits: list, key) -> list:
+    """Conserve le meilleur passage de chaque document, dans l'ordre du classement."""
+    seen = set()
+    unique = []
+
+    for hit in hits:
+        ident = key(hit)
+
+        if ident not in seen:
+            seen.add(ident)
+            unique.append(hit)
+
+    return unique

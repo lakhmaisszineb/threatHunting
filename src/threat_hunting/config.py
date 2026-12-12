@@ -38,8 +38,8 @@ LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.4"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "1200"))
-LLM_AGENT_MAX_TOKENS = int(os.getenv("LLM_AGENT_MAX_TOKENS", "500"))
-LLM_SUPERVISOR_MAX_TOKENS = int(os.getenv("LLM_SUPERVISOR_MAX_TOKENS", "1200"))
+LLM_AGENT_MAX_TOKENS = int(os.getenv("LLM_AGENT_MAX_TOKENS", "1000"))
+LLM_SUPERVISOR_MAX_TOKENS = int(os.getenv("LLM_SUPERVISOR_MAX_TOKENS", "2000"))
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
 
@@ -80,9 +80,6 @@ RAG_CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "100"))
 RAG_VECTOR_TOP_K = int(os.getenv("RAG_VECTOR_TOP_K", "7"))
 RAG_BM25_TOP_K = int(os.getenv("RAG_BM25_TOP_K", "7"))
 RAG_RRF_K = int(os.getenv("RAG_RRF_K", "60"))
-
-# Construction explicite de l'index, pas de téléchargement au démarrage.
-RAG_AUTO_INDEX = os.getenv("RAG_AUTO_INDEX", "false").lower() == "true"
 
 
 #  Noms des agents 
