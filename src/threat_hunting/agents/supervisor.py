@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from threat_hunting.agents.ioc_cti import _add_context
-from threat_hunting.agents.llm import generate_summary_note, is_llm_active
 from threat_hunting.agents.state import InvestigationState
 
 SEVERITY_ORDER = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -98,25 +97,38 @@ def _build_conclusion(state: InvestigationState, cti: dict[str, Any]) -> tuple[s
     alerts = state.get("alerts", [])
     analyses = (state.get("network_analysis") or {}).get("analyses")
     if not alerts:
-        return "Aucun comportement suspect n'a été détecté dans les données analysées.", "low"
+        return ("Aucun comportement suspect n'a été détecté dans les données analysées. "
+                "Cela ne prouve pas l'absence de menace."), "low"
     if not analyses:
         return "Des alertes existent, mais les données réseau associées sont insuffisantes.", "low"
 
     refuted = {i for i, a in enumerate(analyses) if a.get("verdict") == "refuted"}
+    # "mixed" : des éléments favorables existent, contredits par d'autres.
+    supported = any(a.get("verdict") != "refuted" and a.get("supporting_evidence") for a in analyses)
     alerts = [a for i, a in enumerate(alerts) if i not in refuted]
     if not alerts:
         return "Les événements corrélés contredisent les comportements signalés.", "low"
+    observed = any(
+        value for a in analyses for key, value in (a.get("evidence") or {}).items() if key.endswith("_event_count")
+    ) or any((a.get("evidence") or {}).get("connection_count") for a in analyses)
+    if not observed:
+        return (
+            "Des comportements ont été signalés, mais aucun événement réseau correspondant n'est disponible. "
+            "Une compromission ne peut pas être confirmée, et cette absence de preuve n'écarte pas une menace.",
+            "low",
+        )
     behaviors_per_ip = defaultdict(set)
     for a in alerts:
         behaviors_per_ip[a.get("src_ip")].add(a.get("behavior") or a.get("rule"))
     corroborated = bool(cti["flagged"]) or any(len(b) >= 2 for b in behaviors_per_ip.values())
     strong = any(a.get("confidence") == "high" for a in alerts)
     confidence = "high" if corroborated and strong else "medium"
-    return (
+    finding = (
         "Des comportements réseau suspects sont soutenus par les événements disponibles. "
-        "Une compromission ne peut pas être confirmée avec ces seules données.",
-        confidence,
+        if supported else
+        "Des comportements suspects sont signalés, mais les événements disponibles ne suffisent pas à les étayer. "
     )
+    return finding + "Une compromission ne peut pas être confirmée avec ces seules données.", confidence
 
 
 def _categorize_findings(
@@ -221,14 +233,6 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
                f"sévérité maximale : {highest} ; {len(iocs)} IOC observé(s) ; "
                f"{len(state.get('mitre_mappings', []))} technique(s) ATT&CK associée(s).")
 
-    llm_brief = None
-    if is_llm_active() and alerts:
-        llm_brief = generate_summary_note(
-            "Résume de façon factuelle et prudente pour un analyste SOC (sans inventer de preuves) : "
-            f"{summary}. Comportements: {[b['behavior'] for b in behaviors]}. "
-            f"Confiance déterministe: {confidence}. Flagged CTI: {len(cti['flagged'])}."
-        )
-
     report = {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -236,10 +240,10 @@ def supervisor_node(state: InvestigationState) -> dict[str, Any]:
             "type": "investigation_report",
             "mode": state.get("mode", "proactive_hunting"),
             "source": state.get("source"),
-            "llm_assisted": bool(llm_brief),
+            "llm_assisted": False,
         },
         "summary": summary,
-        "llm_analyst_note": llm_brief,
+        "llm_analyst_note": None,     # renseigné par l'adaptateur LLM
         "highest_severity": highest,
         "observed_facts": [
             state.get("normalized_data", {}).get("summary", {}),
