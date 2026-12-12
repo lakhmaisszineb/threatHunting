@@ -336,7 +336,7 @@
     "title": "Détail de l'Investigation",
     "waiting": "Le rapport final n'est pas encore disponible.",
     "summary": "Synthèse du Superviseur",
-    "llmNote": "Note optionnelle de l'assistant LLM",
+    "llmNote": "Interprétation LLM (non vérifiée, ne constitue pas une preuve)",
     "assessment": "Évaluation",
     "confidence": "Confiance",
     "alertCount": "Nombre d'alertes",

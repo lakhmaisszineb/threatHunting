@@ -28,6 +28,10 @@ export default defineConfig({
             '/api': {
                 target: 'http://localhost:8000',
                 changeOrigin: true,
+                // Si l'API est protégée : THREATHUNT_API_KEY=... npm run dev
+                headers: process.env.THREATHUNT_API_KEY
+                    ? { 'X-API-Key': process.env.THREATHUNT_API_KEY }
+                    : undefined,
             },
         },
     },

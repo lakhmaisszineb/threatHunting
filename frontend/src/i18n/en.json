@@ -336,7 +336,7 @@
     "title": "Investigation Detail",
     "waiting": "The final report is not available yet.",
     "summary": "Supervisor Summary",
-    "llmNote": "Optional LLM Analyst Note",
+    "llmNote": "LLM interpretation (unverified, not evidence)",
     "assessment": "Assessment",
     "confidence": "Confidence",
     "alertCount": "Alert count",

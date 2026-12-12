@@ -6,6 +6,7 @@ interface LLMItem {
   report?: string;
   reason?: string;
   limits?: string[];
+  unverified_mentions?: string[];
   recommended_checks?: string[];
   knowledge?: Record<string, unknown>[];
 }
@@ -23,6 +24,10 @@ export function LLMInterpretationSections({ explanations }: { explanations?: Rec
 
   return (
     <Card title="Interprétations LLM & connaissances RAG">
+      <p className="mb-2 text-xs text-[var(--text-muted)]">
+        Texte généré à titre d’aide à l’analyse : ce n’est pas une preuve. Les verdicts, IOC et
+        mappings du rapport déterministe font foi.
+      </p>
       <div className="space-y-2">
         {Object.entries(explanations).map(([agent, item]) => {
           const text = item.report || item.interpretation;
@@ -42,6 +47,11 @@ export function LLMInterpretationSections({ explanations }: { explanations?: Rec
                   </div>
                 ) : (
                   <p className="text-xs text-[var(--text-muted)]">{item.reason ?? 'Aucune explication LLM disponible.'}</p>
+                )}
+                {(item.unverified_mentions?.length ?? 0) > 0 && (
+                  <p className="rounded bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                    Cité par le LLM mais absent des données analysées : {item.unverified_mentions?.join(', ')}
+                  </p>
                 )}
                 {(item.limits?.length ?? 0) > 0 && (
                   <div>
@@ -63,6 +73,7 @@ export function LLMInterpretationSections({ explanations }: { explanations?: Rec
                         <li key={i} className="rounded bg-[var(--surface-subtle)] p-2">
                           <span className="font-medium">{String(doc.title ?? doc.id ?? 'Document')}</span>
                           {doc.technique_id ? <span className="ml-2 font-mono text-konan-purple">{String(doc.technique_id)}</span> : null}
+                          {doc.retrieval ? <span className="ml-2 text-[var(--text-muted)]">{String(doc.retrieval)}</span> : null}
                           {doc.url ? <span className="ml-2">{String(doc.url)}</span> : null}
                         </li>
                       ))}
