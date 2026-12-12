@@ -463,6 +463,16 @@ def _metadata_filter(document_types: list[str] | None):
     }
 
 
+def _parent_document_id(chunk_id: str) -> str:
+    """Retrouve l'identifiant public depuis un identifiant de chunk."""
+    parent_id = re.sub(r"::chunk::\\d+$", "", str(chunk_id))
+
+    if parent_id.startswith("soc::"):
+        return parent_id.removeprefix("soc::")
+
+    return parent_id
+
+
 def _get_indexed_documents(collection, where):
     """Récupère toutes les pages ChromaDB pour alimenter BM25."""
 
@@ -504,7 +514,7 @@ def _get_indexed_documents(collection, where):
             metadata = metadata or {}
 
             results.append({
-                "id": metadata.get("document_id") or ident,
+                "id": metadata.get("document_id") or _parent_document_id(ident),
                 "chunk_id": ident,
                 "title": metadata.get("title", ident),
                 "text": text or "",
@@ -669,7 +679,7 @@ def _vector_search(
         metadata = metadata or {}
 
         hits.append({
-            "id": metadata.get("document_id") or ident,
+            "id": metadata.get("document_id") or _parent_document_id(ident),
             "chunk_id": ident,
             "title": metadata.get("title", ident),
             "text": text or "",
