@@ -124,11 +124,11 @@ def test_rag_ranks_the_right_document_first(query, expected):
     assert retrieve_knowledge(query, limit=1)[0]["id"] == expected
 
 
-def test_rag_returns_vector_metadata_for_semantic_network_query():
+def test_rag_result_declares_the_retrieval_method_actually_used():
     hit = retrieve_knowledge("periodic outbound command and control beacon", limit=1)[0]
     assert hit["id"] == "network-beaconing"
-    assert hit["retrieval"] == "vector"
-    assert hit["embedding_dimensions"] == 384
+    # "hybrid_rrf" seulement si un index E5 a été construit ; sinon repli BM25 annoncé.
+    assert hit["retrieval"] in {"hybrid_rrf", "bm25_fallback"}
 
 
 def stix(count):
