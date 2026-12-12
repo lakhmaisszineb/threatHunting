@@ -48,6 +48,7 @@ class ContinuousMonitor:
         self.batch_limit = max(10, int(batch_limit))
 
         self._lock = threading.Lock()
+        self._tick_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._running = False
@@ -168,6 +169,11 @@ class ContinuousMonitor:
         )
 
     def tick(self) -> dict[str, Any]:
+        """Un seul cycle à la fois (thread périodique et POST /api/monitoring/tick)."""
+        with self._tick_lock:
+            return self._tick()
+
+    def _tick(self) -> dict[str, Any]:
         """Exécute un cycle : collecte -> détection incrémentale -> corrélation -> déclenchement borné."""
         poll_stats = self._poll_sources()
         watermark = self._get_watermark()

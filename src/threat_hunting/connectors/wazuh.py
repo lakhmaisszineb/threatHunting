@@ -1,7 +1,7 @@
 
 """Connecteur de collecte des alertes Wazuh."""
 
-import os
+from threat_hunting.connectors.secrets import source_secret
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -29,8 +29,8 @@ class WazuhAlertsConnector:
         url = str(cfg.get("url") or app_config.SIEM_URL or "").strip()
         user_env = cfg.get("user_env")
         password_env = cfg.get("password_env")
-        user = os.getenv(user_env) if user_env else (cfg.get("user") or app_config.SIEM_USER)
-        password = os.getenv(password_env) if password_env else app_config.SIEM_PASSWORD
+        user = source_secret(user_env) if user_env else (cfg.get("user") or app_config.SIEM_USER)
+        password = source_secret(password_env) if password_env else app_config.SIEM_PASSWORD
         index = str(cfg.get("index") or app_config.SIEM_INDEX or "wazuh-alerts-*")
         verify_tls = cfg.get("verify_tls", app_config.SIEM_VERIFY_TLS)
         ca_cert = cfg.get("ca_cert") or app_config.SIEM_CA_CERT

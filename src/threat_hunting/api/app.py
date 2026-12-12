@@ -16,10 +16,12 @@ from urllib.parse import urlparse
 
 import orjson
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from threat_hunting import config
+from threat_hunting.connectors.secrets import source_secret
 from threat_hunting.connectors import (
     ConnectorBatch,
     ConnectorError,
@@ -158,6 +160,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app):
+        if not config.API_KEY:
+            logger.warning("THREATHUNT_API_KEY absente : API sans authentification, à réserver à 127.0.0.1.")
         event_storage.runs.fail_stale()
         for src in event_storage.sources.list(enabled_only=True):
             if src["type"] == "syslog":
@@ -630,7 +634,7 @@ def create_app(
                     raise ConnectorError("syslog", "Récepteur Syslog non démarré.")
             elif stype == "webhook":
                 secret_env = cfg.get("webhook_secret_env")
-                configured = bool(secret_env and os.getenv(str(secret_env)))
+                configured = bool(source_secret(secret_env))
                 if not configured:
                     raise ConnectorError("webhook", "Variable d'environnement webhook_secret_env non définie.")
                 result = {"connected": True, "source": "webhook"}
@@ -722,7 +726,11 @@ def create_app(
     ):
         resolved_source = _ensure_file_source(source_id)
         safe_name = Path(file.filename or "upload.log").name[:120]
-        dest = uploads_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+        if safe_name in {"", ".", ".."}:
+            safe_name = "upload.log"
+        # Un dossier par envoi : le parseur Zeek reconnaît les logs à leur nom exact.
+        dest = uploads_dir / uuid.uuid4().hex[:8] / safe_name
+        dest.parent.mkdir(parents=True)
 
         size = 0
         try:
@@ -748,7 +756,9 @@ def create_app(
 
             suffix = dest.suffix.lower()
             if suffix in {".pcap", ".pcapng"}:
-                res = ingestion.import_pcap(
+                # Zeek peut durer plusieurs minutes : hors de la boucle asynchrone.
+                res = await run_in_threadpool(
+                    ingestion.import_pcap,
                     dest,
                     source_id=resolved_source,
                     logs_root=logs_root,
@@ -761,7 +771,7 @@ def create_app(
                     source_id=resolved_source,
                     field_mapping=mapping_dict,
                 )
-                res = ingestion.import_file(connector)
+                res = await run_in_threadpool(ingestion.import_file, connector)
 
             return {
                 "source_id": res.source_id,
@@ -854,13 +864,15 @@ def create_app(
         if not secret_env:
             raise HTTPException(409, "Variable webhook_secret_env absente.")
 
-        secret = os.getenv(secret_env)
+        secret = source_secret(secret_env)
 
         if not secret:
             raise HTTPException(409, "Secret Webhook non configuré.")
 
         token_env = src_cfg.get("webhook_token_env")
-        expected_token = os.getenv(str(token_env)) if token_env else None
+        expected_token = source_secret(token_env) if token_env else None
+        if token_env and not expected_token:
+            raise HTTPException(409, "Jeton Webhook configuré mais introuvable.")
         if expected_token and not verify_webhook_token(
             request.headers.get("Authorization"),
             request.headers.get("X-API-Key"),

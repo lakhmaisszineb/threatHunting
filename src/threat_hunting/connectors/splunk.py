@@ -1,7 +1,7 @@
 """Connecteur de collecte des événements depuis Splunk."""
 
 import json
-import os
+from threat_hunting.connectors.secrets import source_secret
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -44,7 +44,7 @@ class SplunkConnector:
         cfg = source.get("config") or {}
         base_url = str(cfg.get("base_url") or cfg.get("url") or "").strip()
         token_env = cfg.get("token_env") or "SPLUNK_TOKEN"
-        token = os.getenv(str(token_env), "").strip()
+        token = source_secret(token_env).strip()
         if not base_url or not token:
             raise ConnectorError(
                 cls.name,
