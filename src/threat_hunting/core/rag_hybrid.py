@@ -568,11 +568,35 @@ def _bm25_search(
         key=lambda pair: (-float(pair[0]), str(pair[1]["id"])),
     )
 
-    return [
+    positive_results = [
         (dict(item), float(score))
-        for score, item in ranked[:limit]
+        for score, item in ranked
         if score > 0
     ]
+
+    if positive_results:
+        return positive_results[:limit]
+
+    # BM25 peut produire des scores non positifs sur un petit corpus.
+    # On conserve alors les documents ayant des termes en commun.
+    matched_results = []
+
+    for score, item in ranked:
+        document_tokens = set(
+            _tokens(
+                f"{item['title']} {item['text']} "
+                f"{item.get('technique_id', '')}"
+            )
+        )
+
+        overlap = len(set(query_tokens) & document_tokens)
+
+        if overlap:
+            matched_results.append(
+                (dict(item), float(overlap))
+            )
+
+    return matched_results[:limit]
 
 
 def _vector_search(
@@ -682,6 +706,8 @@ def _rrf_fusion(
         for item in ordered[:limit]
     ]
 
+
+
 def retrieve_knowledge(
     query: str,
     limit: int = 5,
@@ -695,7 +721,8 @@ def retrieve_knowledge(
     - Similarité vectorielle avec E5 et ChromaDB.
     - Fusion des classements avec RRF.
 
-    Si la recherche vectorielle est indisponible, BM25 reste utilisable.
+    Si une méthode de recherche est indisponible,
+    les résultats de l'autre méthode restent utilisables.
     """
     if not query or not query.strip() or limit <= 0:
         return []
@@ -730,7 +757,7 @@ def retrieve_knowledge(
         except Exception:
             logger.exception("La recherche vectorielle a échoué.")
 
-    if vector_hits:
+    if lexical_hits and vector_hits:
         vector_ranked = [
             (item, item.get("vector_distance", 0.0))
             for item in vector_hits
@@ -741,6 +768,22 @@ def retrieve_knowledge(
             vector_ranked,
             limit,
         )
+
+    elif vector_hits:
+        results = [
+            {
+                **item,
+                "relevance": round(
+                    1.0 / (config.RAG_RRF_K + rank),
+                    6,
+                ),
+                "retrieval": "vector_only",
+            }
+            for rank, item in enumerate(
+                vector_hits[:limit],
+                start=1,
+            )
+        ]
 
     else:
         results = [
