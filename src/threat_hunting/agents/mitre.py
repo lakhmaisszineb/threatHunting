@@ -104,7 +104,7 @@ def mitre_mapping_agent(state: InvestigationState) -> dict[str, Any]:
                 ),
                 "network_verdict": verdict or "not_analysed",
                 "supporting_evidence": analysis.get("supporting_evidence", []),
-                "knowledge_references": retrieve_knowledge(f"{tid} {alert.get('rule')}", limit=2),
+                "knowledge_references": retrieve_knowledge(f"{tid} {alert.get('rule')}", limit=2, mitre_index=index),
             })
 
     note = "" if index else " ; STIX absent (python scripts/download_mitre.py)"
