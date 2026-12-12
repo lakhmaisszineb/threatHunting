@@ -193,3 +193,29 @@ def test_index_from_another_embedding_model_is_ignored(fake_index):
     fake_index.rows["x::chunk::0"] = ("DNS tunneling", {"embedding_model": "autre-modele"})
     hits = rag_hybrid.retrieve_knowledge("DNS tunneling", limit=1)
     assert hits[0]["retrieval"] == "bm25_fallback" and hits[0]["id"] == "network-dns-tunnel"
+
+
+@pytest.mark.parametrize("name,allowed", [
+    ("SPLUNK_TOKEN", True), ("THREATHUNT_WEBHOOK_TEST_SECRET", True),
+    ("GROQ_API_KEY", False), ("VIRUSTOTAL_API_KEY", False), ("THREATHUNT_API_KEY", False),
+])
+def test_source_config_cannot_read_arbitrary_secrets(monkeypatch, name, allowed):
+    from threat_hunting.connectors.secrets import source_secret
+
+    monkeypatch.setenv(name, "valeur")
+    assert source_secret(name) == ("valeur" if allowed else "")
+
+
+@pytest.mark.parametrize("name,record", [
+    ("conn.log", {"ts": 1.0, "uid": "C1", "id.orig_h": "10.0.0.5", "id.resp_h": "8.8.8.8", "id.resp_p": 53}),
+    ("ftp.log", {"ts": 1.0, "uid": "F1", "id.orig_h": "10.0.0.5", "id.resp_h": "8.8.8.8", "command": "STOR"}),
+])
+def test_zeek_log_upload_keeps_the_name_the_parser_needs(tmp_path, name, record):
+    from fastapi.testclient import TestClient
+
+    from threat_hunting.api.app import create_app
+
+    with TestClient(create_app(data_dir=tmp_path)) as client:
+        response = client.post("/api/ingestion/files", files={"file": (name, json.dumps(record) + "\n")})
+    assert response.status_code == 202, response.text
+    assert response.json()["inserted"] == 1
