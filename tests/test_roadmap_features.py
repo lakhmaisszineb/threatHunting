@@ -245,7 +245,8 @@ def test_local_ioc_threatfox_hash_url_and_supervisor_categories(tmp_path, monkey
     # Optional LLM failure never crashes
     monkeypatch.setattr(llm.config, "GROQ_API_KEY", "fake")
     monkeypatch.setattr(llm.config, "LLM_ENABLED", True)
-    assert llm.generate_summary_note("hello") is None or isinstance(llm.generate_summary_note("hello"), str)
+    summary = llm.generate_summary_note("hello")
+    assert summary is None or isinstance(summary, str)
 
     sup = supervisor_node({
         **state,

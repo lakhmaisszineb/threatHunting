@@ -774,6 +774,17 @@ def retrieve_knowledge(
 
     collection = _get_collection()
     where = _metadata_filter(document_types)
+
+    # Les recherches générales privilégient la base de connaissances SOC.
+    # L'agent MITRE peut accéder aux deux corpus en passant mitre_index.
+    if mitre_index is None:
+        soc_filter = {"source_type": "soc"}
+        where = (
+            {"$and": [where, soc_filter]}
+            if where
+            else soc_filter
+        )
+
     documents = []
 
     if collection is not None:
