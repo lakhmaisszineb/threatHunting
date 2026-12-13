@@ -88,3 +88,6 @@ run.sh
 *.bak-*
 *.db.*
 data/investigations/*.new
+
+
+data/chroma/
